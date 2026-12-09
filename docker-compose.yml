@@ -3,7 +3,7 @@
 
 services:
   shelfmark:
-    image: shelfmark
+    image: shelfmark-dev
     container_name: shelfmark
     build:
       context: .
@@ -34,6 +34,8 @@ services:
       traefik.http.services.books-shelfmark.loadbalancer.server.port: "8084"
     networks:
       - saltbox
+    ports:
+      - 127.0.0.1:8084:8084
     restart: unless-stopped
     volumes:
       - ./config:/config
