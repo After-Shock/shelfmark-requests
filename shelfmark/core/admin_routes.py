@@ -20,8 +20,7 @@ from shelfmark.core.auth_modes import (
     AUTH_SOURCE_CWA,
     AUTH_SOURCE_OIDC,
     AUTH_SOURCE_PROXY,
-    determine_auth_mode,
-    has_local_password_admin,
+    load_active_auth_mode,
     normalize_auth_source,
 )
 from shelfmark.core.logger import setup_logger
@@ -60,17 +59,25 @@ def _get_user_edit_capabilities(
     }
 
 
+_LAST_LOCAL_ADMIN_MESSAGE = (
+    "Local authentication requires at least one local admin account with a password. "
+    "Create another local admin first, or switch authentication to No Authentication."
+)
+
+
+def _is_last_local_password_admin(user_db: UserDB, user: dict[str, Any]) -> bool:
+    """Return True when *user* is the only admin who can sign in with a password."""
+    if user.get("role") != "admin" or not user.get("password_hash"):
+        return False
+    return not any(
+        other["id"] != user["id"] and other.get("role") == "admin" and other.get("password_hash")
+        for other in user_db.list_users()
+    )
+
+
 def _get_auth_mode():
-    """Get current auth mode from config."""
-    try:
-        config = load_config_file("security")
-        return determine_auth_mode(
-            config,
-            CWA_DB_PATH,
-            has_local_admin=has_local_password_admin(),
-        )
-    except Exception:
-        return "none"
+    """Get current auth mode from config, failing closed on error."""
+    return load_active_auth_mode()
 
 
 def _require_admin(f):
@@ -330,12 +337,16 @@ def register_admin_routes(app: Flask, user_db: UserDB, request_db: RequestDB | N
             creator_id = None
         if creator_id is not None and not user_db.get_user(user_id=creator_id):
             creator_id = None
+        from shelfmark.core.user_db import hash_admin_reset_code
+
+        plaintext_code = secrets.token_urlsafe(12)
         reset = user_db.create_password_reset_code(
             user_id=user_id,
-            code=secrets.token_urlsafe(12),
+            code=hash_admin_reset_code(plaintext_code),
             created_by=creator_id,
             expires_at=expires_at,
         )
+        reset["code"] = plaintext_code
         return jsonify(reset), 201
 
     @app.route("/api/admin/password-resets/<int:reset_id>", methods=["DELETE"])
@@ -538,9 +549,16 @@ def register_admin_routes(app: Flask, user_db: UserDB, request_db: RequestDB | N
                 "message": "Display name is managed by your identity provider.",
             }), 400
 
-        # Allow demoting the last admin account.
-        # Auth mode resolution automatically falls back to "none" when no
-        # local password admin remains.
+        if (
+            role_changed
+            and user_fields["role"] != "admin"
+            and _get_auth_mode() == AUTH_SOURCE_BUILTIN
+            and _is_last_local_password_admin(user_db, user)
+        ):
+            return jsonify({
+                "error": "Cannot remove admin role from the last local admin account",
+                "message": _LAST_LOCAL_ADMIN_MESSAGE,
+            }), 400
 
         # Everything is validated; write nothing before this point so a 400 never
         # leaves a partial update behind.
@@ -590,9 +608,11 @@ def register_admin_routes(app: Flask, user_db: UserDB, request_db: RequestDB | N
                 "message": f"{auth_source.upper()} users are automatically re-provisioned on login.",
             }), 400
 
-        # Allow deleting the last local admin account.
-        # Auth mode resolution automatically falls back to "none" when no
-        # local password admin remains.
+        if auth_mode == AUTH_SOURCE_BUILTIN and _is_last_local_password_admin(user_db, user):
+            return jsonify({
+                "error": "Cannot delete the last local admin account",
+                "message": _LAST_LOCAL_ADMIN_MESSAGE,
+            }), 400
 
         # Delete requests first so shared groups promote a new owner instead of
         # the FK cascade orphaning linked members into separate requests.

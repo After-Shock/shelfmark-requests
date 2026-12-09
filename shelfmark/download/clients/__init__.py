@@ -10,7 +10,6 @@ This module provides:
 Clients register themselves via the @register_client decorator.
 """
 
-import logging
 import os
 import random
 import time
@@ -22,7 +21,9 @@ from typing import Callable, Dict, List, Optional, Tuple, Type, TypeVar, Union, 
 
 import requests
 
-_logger = logging.getLogger(__name__)
+from shelfmark.core.logger import setup_logger
+
+_logger = setup_logger(__name__)
 
 # Type variable for generic return type
 T = TypeVar('T')

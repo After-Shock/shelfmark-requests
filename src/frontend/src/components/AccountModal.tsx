@@ -21,6 +21,7 @@ const LIBRARY_LABELS: [LibraryService, string][] = [
 ];
 
 export const AccountModal = ({ isOpen, onClose, onShowToast }: AccountModalProps) => {
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -86,6 +87,11 @@ export const AccountModal = ({ isOpen, onClose, onShowToast }: AccountModalProps
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
 
+    if (!currentPassword) {
+      onShowToast('Current password is required', 'error');
+      return;
+    }
+
     if (newPassword.length < 4) {
       onShowToast('New password must be at least 4 characters', 'error');
       return;
@@ -99,6 +105,7 @@ export const AccountModal = ({ isOpen, onClose, onShowToast }: AccountModalProps
     setIsLoading(true);
     try {
       const result = await changePassword({
+        current_password: currentPassword,
         new_password: newPassword,
       });
       onShowToast(
@@ -107,6 +114,7 @@ export const AccountModal = ({ isOpen, onClose, onShowToast }: AccountModalProps
           : 'Password changed.') + result.message,
         result.message ? 'info' : 'success',
       );
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       onClose();
@@ -119,6 +127,7 @@ export const AccountModal = ({ isOpen, onClose, onShowToast }: AccountModalProps
 
   const handleClose = () => {
     setAddedNotice(null);
+    setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
     cancelLibrary();
@@ -348,6 +357,29 @@ export const AccountModal = ({ isOpen, onClose, onShowToast }: AccountModalProps
               : 'This changes your password on this site. It also applies to any Ebooks or Audiobooks accounts you link later.'}
           </p>
           <form onSubmit={handleSubmit}>
+            <div className="mb-4">
+              <label htmlFor="current-password" className="block text-sm font-medium mb-2">
+                Current Password
+              </label>
+              <input
+                type="password"
+                id="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                disabled={isLoading}
+                placeholder="Enter current password"
+                className="w-full px-4 py-2.5 rounded-lg border focus:outline-none focus:ring-2 disabled:opacity-50 transition-colors"
+                style={{
+                  backgroundColor: 'var(--input-background, var(--bg-soft))',
+                  borderColor: 'var(--border-muted)',
+                  color: 'var(--text-color)',
+                  '--tw-ring-color': theme.primary.turquoise,
+                } as React.CSSProperties}
+                autoComplete="current-password"
+                required
+              />
+            </div>
+
             <div className="mb-4">
               <label htmlFor="new-password" className="block text-sm font-medium mb-2">
                 New Password

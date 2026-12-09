@@ -26,7 +26,7 @@ from shelfmark.release_sources import (
 from shelfmark.release_sources.prowlarr.api import ProwlarrClient
 from shelfmark.core.utils import normalize_http_url
 from shelfmark.release_sources.prowlarr.cache import cache_release
-from shelfmark.release_sources.prowlarr.utils import get_preferred_download_url, get_protocol
+from shelfmark.release_sources.prowlarr.utils import get_protocol
 
 logger = setup_logger(__name__)
 
@@ -326,7 +326,7 @@ def _prowlarr_result_to_release(
         language=language_detected,
         size=_parse_size(size_bytes),
         size_bytes=size_bytes,
-        download_url=get_preferred_download_url(result),
+        download_url=None,
         info_url=result.get("infoUrl") or result.get("guid"),
         protocol=(
             ReleaseProtocol.TORRENT

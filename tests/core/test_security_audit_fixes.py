@@ -38,14 +38,20 @@ def main_module():
 class TestQueueScoping:
     def test_post_download_queues_same_as_get(self, main_module):
         with patch.object(main_module, "get_auth_mode", return_value="builtin"):
-            with patch.object(main_module.backend, "queue_book", return_value=(True, None)) as mock_queue_book:
-                with main_module.app.test_client() as client:
-                    with client.session_transaction() as session:
-                        session["user_id"] = "alice"
-                        session["db_user_id"] = 5
-                        session["is_admin"] = False
-                    resp = client.post("/api/download?id=book-123&priority=2")
-                    data = resp.get_json()
+            with patch.object(
+                main_module.user_db,
+                "get_user_auth_state",
+                return_value={"id": 5, "username": "alice", "role": "user", "session_nonce": "nonce-5"},
+            ):
+                with patch.object(main_module.backend, "queue_book", return_value=(True, None)) as mock_queue_book:
+                    with main_module.app.test_client() as client:
+                        with client.session_transaction() as session:
+                            session["user_id"] = "alice"
+                            session["db_user_id"] = 5
+                            session["is_admin"] = False
+                            session["session_nonce"] = "nonce-5"
+                        resp = client.post("/api/download?id=book-123&priority=2")
+                        data = resp.get_json()
 
         assert resp.status_code == 200
         assert data == {"status": "queued", "priority": 2}

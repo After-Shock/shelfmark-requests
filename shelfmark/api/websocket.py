@@ -1,12 +1,13 @@
 """WebSocket manager for real-time status updates."""
 
-import logging
 import threading
 from typing import Optional, Dict, Any, Callable, List
 
 from flask_socketio import SocketIO, join_room, leave_room
 
-logger = logging.getLogger(__name__)
+from shelfmark.core.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 
 class WebSocketManager:

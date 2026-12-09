@@ -98,7 +98,8 @@ INGEST_DIR = Path(os.getenv("INGEST_DIR", "/books"))
 # =============================================================================
 
 DEBUG = _read_debug_from_config()
-LOG_LEVEL = "DEBUG" if DEBUG else "INFO"
+_ENV_LOG_LEVEL = os.getenv("LOG_LEVEL", "").strip().upper()
+LOG_LEVEL = _ENV_LOG_LEVEL if _ENV_LOG_LEVEL in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"} else ("DEBUG" if DEBUG else "INFO")
 ENABLE_LOGGING = string_to_bool(os.getenv("ENABLE_LOGGING", "true"))
 
 
@@ -134,10 +135,14 @@ def _get_or_create_secret_key() -> bytes:
             key = key_file.read_bytes().strip()
             if len(key) >= 32:
                 return key
-        # Generate and persist a new key
+        # Generate and persist a new key with 0600 permissions from creation (no world-readable window)
         key = os.urandom(64).hex().encode()  # 128 hex chars, all printable
-        key_file.write_bytes(key)
-        key_file.chmod(0o600)
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, key)
+        finally:
+            os.close(fd)
         return key
     except (OSError, PermissionError):
         # Config dir not writable — fall back to ephemeral key
@@ -148,6 +153,11 @@ FLASK_SECRET_KEY: bytes = _get_or_create_secret_key()
 
 SESSION_COOKIE_SECURE_ENV = os.getenv("SESSION_COOKIE_SECURE", "false")
 SESSION_COOKIE_NAME = "shelfmark_session"
+SOCKETIO_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("SOCKETIO_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
 CWA_DB_PATH = _resolve_cwa_db_path()
 HIDE_LOCAL_AUTH = string_to_bool(os.getenv("HIDE_LOCAL_AUTH", "false"))
 OIDC_AUTO_REDIRECT = string_to_bool(os.getenv("OIDC_AUTO_REDIRECT", "false"))

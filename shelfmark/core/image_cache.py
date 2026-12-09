@@ -1,5 +1,6 @@
 """Disk-based image cache with LRU eviction."""
 
+import hashlib
 import ipaddress
 import json
 import os
@@ -43,6 +44,11 @@ NEGATIVE_CACHE_TTL = 3600
 # Transient failure cache TTL (for timeouts/connection errors) - 60 seconds
 # Short enough to retry soon, long enough to prevent spam during one page view
 TRANSIENT_CACHE_TTL = 60
+
+
+def cover_cache_key(url: str) -> str:
+    """Derive cover cache key solely from the URL so callers cannot poison another book's cover."""
+    return hashlib.sha256(url.strip().encode()).hexdigest()[:32]
 
 
 def _detect_image_type(data: bytes) -> Optional[Tuple[str, str]]:

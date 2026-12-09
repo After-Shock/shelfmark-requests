@@ -19,7 +19,13 @@ from shelfmark.config.env import DEBUG_SKIP_SOURCES, TMP_DIR
 from shelfmark.core.config import config
 from shelfmark.core.utils import CONTENT_TYPES
 from shelfmark.core.logger import setup_logger
-from shelfmark.core.models import BookInfo, SearchFilters, DownloadTask
+from shelfmark.core.models import (
+    BookInfo,
+    DownloadTask,
+    SearchFilters,
+    normalize_format,
+    resolve_staged_path,
+)
 from shelfmark.metadata_providers import BookMetadata, group_languages_by_localized_title
 from shelfmark.release_sources import (
     Release,
@@ -1330,10 +1336,10 @@ class DirectDownloadHandler(DownloadHandler):
             # based on FILE_ORGANIZATION setting
             file_org = config.get("FILE_ORGANIZATION", "rename")
             if file_org == "none":
-                book_name = f"{book_info.id}.{book_info.format or 'bin'}"
+                book_name = f"{book_info.id}.{normalize_format(book_info.format) or 'bin'}"
             else:
                 book_name = book_info.get_filename()
-            book_path = TMP_DIR / book_name
+            book_path = resolve_staged_path(TMP_DIR, book_name)
 
             # Check cancellation before download
             if cancel_flag.is_set():

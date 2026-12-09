@@ -542,11 +542,15 @@ export const completePasswordResetEmail = async (data: {
 };
 
 export const changePassword = async (data: {
+  current_password: string;
   new_password: string;
 }): Promise<{ success: boolean; message: string }> => {
   const result = await fetchJSON<{ warnings?: string[] }>(`${API_BASE}/users/me`, {
     method: 'PUT',
-    body: JSON.stringify({ password: data.new_password }),
+    body: JSON.stringify({
+      current_password: data.current_password,
+      password: data.new_password,
+    }),
   });
   const warn = result.warnings?.length ? ` Some library passwords could not be updated: ${result.warnings.join('; ')}` : '';
   return { success: true, message: warn };

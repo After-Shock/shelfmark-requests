@@ -2,18 +2,23 @@
 
 import base64
 import hashlib
+import ipaddress
 import re
+import socket
 from dataclasses import dataclass
 from typing import Optional, Tuple
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import ParseResult, parse_qs, urljoin, urlparse
 
 import requests
 
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
+from shelfmark.core.utils import normalize_http_url
 from shelfmark.download.network import get_ssl_verify
 
 logger = setup_logger(__name__)
+_TORRENT_FETCH_MAX_REDIRECTS = 5
+_TRUSTED_TORRENT_FETCH_URL_CONFIG_KEYS = ("PROWLARR_URL",)
 
 
 @dataclass
@@ -73,7 +78,6 @@ def extract_torrent_info(
         return TorrentInfo(info_hash=expected_hash, torrent_data=None, is_magnet=False)
 
     headers: dict[str, str] = {"Accept": "application/x-bittorrent"}
-    # TODO: Move this source-specific Prowlarr auth handling into a source hook.
     api_key = str(config.get("PROWLARR_API_KEY", "") or "").strip()
     if api_key:
         headers["X-Api-Key"] = api_key
@@ -81,30 +85,52 @@ def extract_torrent_info(
     def resolve_url(current: str, location: str) -> str:
         if not location:
             return current
-        # Support relative redirect locations
         return urljoin(current, location)
 
     try:
         logger.debug(f"Fetching torrent file from: {url[:80]}...")
 
-        # Use allow_redirects=False to handle magnet link redirects manually
-        # Some indexers redirect download URLs to magnet links
-        resp = requests.get(url, timeout=30, allow_redirects=False, headers=headers, verify=get_ssl_verify(url))
+        # Follow redirects manually so magnet redirects are captured and every
+        # hop is checked against SSRF/origin rules (X-Api-Key only goes to the
+        # configured Prowlarr origin).
+        current_url = url
+        redirects_remaining = _TORRENT_FETCH_MAX_REDIRECTS
+        while True:
+            trusted = _is_trusted_torrent_fetch_url(current_url)
+            _check_torrent_fetch_hop(current_url, trusted=trusted)
+            request_headers = dict(headers)
+            if not trusted:
+                request_headers.pop("X-Api-Key", None)
 
-        # Check if this is a redirect to a magnet link
-        if resp.status_code in (301, 302, 303, 307, 308):
-            redirect_url = resolve_url(url, resp.headers.get("Location", ""))
+            resp = requests.get(
+                current_url,
+                timeout=30,
+                allow_redirects=False,
+                headers=request_headers,
+                verify=get_ssl_verify(current_url),
+            )
+
+            if resp.status_code not in (301, 302, 303, 307, 308):
+                break
+
+            redirect_url = resolve_url(current_url, resp.headers.get("Location", ""))
             if redirect_url.startswith("magnet:"):
                 logger.debug("Download URL redirected to magnet link")
                 info_hash = extract_hash_from_magnet(redirect_url)
                 if not info_hash and expected_hash:
                     info_hash = expected_hash
                 return TorrentInfo(
-                    info_hash=info_hash, torrent_data=None, is_magnet=True, magnet_url=redirect_url
+                    info_hash=info_hash,
+                    torrent_data=None,
+                    is_magnet=True,
+                    magnet_url=redirect_url,
                 )
-            # Not a magnet redirect, follow it manually
+
+            if not redirect_url or redirect_url == current_url or redirects_remaining <= 0:
+                raise ValueError("torrent fetch refused: too many or invalid redirects")
+            redirects_remaining -= 1
             logger.debug(f"Following redirect to: {redirect_url[:80]}...")
-            resp = requests.get(redirect_url, timeout=30, headers=headers, verify=get_ssl_verify(redirect_url))
+            current_url = redirect_url
 
         resp.raise_for_status()
         torrent_data = resp.content
@@ -134,6 +160,61 @@ def extract_torrent_info(
     except Exception as e:
         logger.debug(f"Could not fetch torrent file: {e}")
         return TorrentInfo(info_hash=expected_hash, torrent_data=None, is_magnet=False)
+
+
+def _resolve_host_addresses(host: str) -> list[str]:
+    """Resolve a host with the system resolver; raises OSError when it does not resolve."""
+    return [str(info[4][0]) for info in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)]
+
+
+def _is_public_address(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%", 1)[0])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_global
+
+
+def _check_torrent_fetch_hop(url: str, *, trusted: bool) -> None:
+    """Refuse a fetch hop that is not http(s) or resolves to a non-public address.
+
+    The configured Prowlarr origin is exempt because it commonly lives on the LAN.
+    """
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("torrent fetch refused: URL is not http or https")
+    if trusted:
+        return
+    addresses = _resolve_host_addresses(parsed.hostname)
+    if not addresses or not all(_is_public_address(address) for address in addresses):
+        raise ValueError("torrent fetch refused: address is not public")
+
+
+def _url_origin(parsed_url: ParseResult) -> Optional[Tuple[str, str, int]]:
+    scheme = parsed_url.scheme.lower()
+    if scheme not in {"http", "https"}:
+        return None
+    hostname = parsed_url.hostname
+    if not hostname:
+        return None
+    default_port = 443 if scheme == "https" else 80
+    return (scheme, hostname.lower(), parsed_url.port or default_port)
+
+
+def _is_trusted_torrent_fetch_url(url: str) -> bool:
+    parsed = urlparse(url)
+    origin = _url_origin(parsed)
+    if origin is None:
+        return False
+
+    for key in _TRUSTED_TORRENT_FETCH_URL_CONFIG_KEYS:
+        configured_url = str(config.get(key, "") or "").strip()
+        if not configured_url:
+            continue
+        configured_origin = _url_origin(urlparse(normalize_http_url(configured_url)))
+        if configured_origin == origin:
+            return True
+
+    return False
 
 
 def parse_transmission_url(url: str) -> Tuple[str, str, int, str]:

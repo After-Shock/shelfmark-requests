@@ -6,23 +6,36 @@ with archive extraction and custom script support.
 
 import os
 import random
+import re
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from email.utils import parseaddr
 from pathlib import Path
 from threading import Event, Lock
 from typing import Any, Dict, List, Optional, Tuple
 
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
-from shelfmark.core.models import BookInfo, DownloadTask, QueueStatus, SearchFilters, SearchMode
+from shelfmark.core.models import (
+    BookInfo,
+    DownloadTask,
+    QueueStatus,
+    SearchFilters,
+    SearchMode,
+    normalize_format,
+)
 from shelfmark.core.queue import book_queue
 from shelfmark.core.utils import transform_cover_url, is_audiobook as check_audiobook
 from shelfmark.download.fs import run_blocking_io
 from shelfmark.download.postprocess.pipeline import is_torrent_source, safe_cleanup_path
 from shelfmark.download.postprocess.router import post_process_download
-from shelfmark.release_sources import HANDOFF_COMPLETE, direct_download, get_handler, get_source_display_name
+from shelfmark.release_sources import (
+    HANDOFF_COMPLETE,
+    direct_download,
+    get_handler,
+    get_source,
+    get_source_display_name,
+)
 from shelfmark.release_sources.direct_download import SearchUnavailable
 
 logger = setup_logger(__name__)
@@ -76,26 +89,33 @@ def get_book_info(book_id: str) -> Optional[Dict[str, Any]]:
         logger.error_trace(f"Error getting book info: {e}")
         raise
 
-def _is_plain_email_address(value: str) -> bool:
-    parsed = parseaddr(value or "")[1]
-    return bool(parsed) and "@" in parsed and parsed == value
+# Sources whose source_id becomes a staging file name when FILE_ORGANIZATION == "none"
+_FILENAME_ID_SOURCES = frozenset({"direct_download", "libgen"})
+_STATUS_URL_RE = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"'()]+", re.IGNORECASE)
 
 
-def _resolve_email_destination(
-    user_id: Optional[int] = None,
-) -> Tuple[Optional[str], Optional[str]]:
-    """Resolve the destination email address for email output mode.
+def _source_id_is_unsafe_filename(source: str, source_id: object) -> bool:
+    if source not in _FILENAME_ID_SOURCES:
+        return False
+    text = str(source_id)
+    return any(ch in text for ch in "/\\\0") or ".." in text
 
-    Returns:
-      (email_to, error_message)
-    """
-    configured_recipient = str(config.get("EMAIL_RECIPIENT", "", user_id=user_id) or "").strip()
-    if configured_recipient:
-        if _is_plain_email_address(configured_recipient):
-            return configured_recipient, None
-        return None, "Configured email recipient is invalid"
 
-    return None, None
+def _check_source_available(source: str) -> Optional[str]:
+    """Return an error message if ``source`` is unavailable, or None if queueing may proceed."""
+    try:
+        release_source = get_source(source)
+    except ValueError:
+        return None
+    if not release_source.is_available():
+        return f"Release source '{release_source.display_name}' is not available"
+    return None
+
+
+def _strip_urls_from_message(message: Optional[str]) -> Optional[str]:
+    if not message:
+        return message
+    return _STATUS_URL_RE.sub("(link removed)", message)
 
 
 def queue_book(
@@ -122,12 +142,9 @@ def queue_book(
         output_mode = "folder" if is_audiobook else books_output_mode
         output_args: Dict[str, Any] = {}
 
-        if output_mode == "email" and not is_audiobook:
-            email_to, email_error = _resolve_email_destination(user_id=user_id)
-            if email_error:
-                return False, email_error
-            if email_to:
-                output_args = {"to": email_to}
+        if _source_id_is_unsafe_filename(source, book_id):
+            logger.warning("Rejected queue request with unsafe book_id for %s", source)
+            return False, "Invalid release identifier"
 
         # Create a source-agnostic download task
         task = DownloadTask(
@@ -135,7 +152,7 @@ def queue_book(
             source=source,
             title=book_info.title,
             author=book_info.author,
-            format=book_info.format,
+            format=normalize_format(book_info.format),
             size=book_info.size,
             preview=book_info.preview,
             content_type=book_info.content,
@@ -183,6 +200,15 @@ def queue_release(
     """
     try:
         source = release_data.get('source', 'direct_download')
+        unavailable_message = _check_source_available(source)
+        if unavailable_message:
+            logger.warning("Rejected queue request for unavailable source %s", source)
+            return False, unavailable_message
+
+        if _source_id_is_unsafe_filename(source, release_data['source_id']):
+            logger.warning("Rejected queue request with unsafe source_id for %s", source)
+            return False, "Invalid release identifier"
+
         extra = release_data.get('extra', {})
         raw_request_id = release_data.get('_request_id')
         request_id: Optional[int] = None
@@ -220,13 +246,6 @@ def queue_release(
         extra_output_args = output_args or {}
         output_args = {}
 
-        if output_mode == "email" and not is_audiobook:
-            email_to, email_error = _resolve_email_destination(user_id=user_id)
-            if email_error:
-                return False, email_error
-            if email_to:
-                output_args = {"to": email_to}
-
         # Create a source-agnostic download task from release data
         task = DownloadTask(
             task_id=release_data['source_id'],
@@ -234,7 +253,7 @@ def queue_release(
             title=release_data.get('title', 'Unknown'),
             author=author,
             year=year,
-            format=release_data.get('format'),
+            format=normalize_format(release_data.get('format')),
             size=release_data.get('size'),
             preview=preview,
             content_type=content_type,
@@ -288,9 +307,10 @@ def queue_status(user_id: Optional[int] = None) -> Dict[str, Dict[str, Any]]:
                 task.download_path = None
 
     # Convert Enum keys to strings and DownloadTask objects to dicts for JSON serialization
+    redact_for_user = user_id is not None
     return {
         status_type.value: {
-            task_id: _task_to_dict(task)
+            task_id: _task_to_dict(task, redact_for_user=redact_for_user)
             for task_id, task in tasks.items()
         }
         for status_type, tasks in status.items()
@@ -326,10 +346,21 @@ def _book_info_to_dict(book: BookInfo) -> Dict[str, Any]:
     return result
 
 
-def _task_to_dict(task: DownloadTask) -> Dict[str, Any]:
+def _task_to_dict(task: DownloadTask, *, redact_for_user: bool = False) -> Dict[str, Any]:
     """Convert DownloadTask to dict for frontend, transforming cover URLs."""
     # Transform external preview URLs to local proxy URLs
     preview = transform_cover_url(task.preview, task.task_id)
+
+    status_message = (
+        _strip_urls_from_message(task.status_message)
+        if redact_for_user
+        else task.status_message
+    )
+    download_path = (
+        Path(task.download_path).name
+        if redact_for_user and task.download_path
+        else task.download_path
+    )
 
     return {
         'id': task.task_id,
@@ -345,8 +376,8 @@ def _task_to_dict(task: DownloadTask) -> Dict[str, Any]:
         'added_time': task.added_time,
         'progress': task.progress,
         'status': task.status,
-        'status_message': task.status_message,
-        'download_path': task.download_path,
+        'status_message': status_message,
+        'download_path': download_path,
         'user_id': task.user_id,
         'username': task.username,
         'request_id': task.request_id,

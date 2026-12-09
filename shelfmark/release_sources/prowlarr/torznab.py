@@ -8,7 +8,15 @@ isn't available via Prowlarr's JSON search endpoint.
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
-from xml.etree import ElementTree as ET
+
+try:
+    from defusedxml import ElementTree as DefusedElementTree
+    from defusedxml.common import DefusedXmlException
+except ImportError:  # pragma: no cover - defusedxml is installed in Docker
+    from xml.etree import ElementTree as DefusedElementTree
+
+    class DefusedXmlException(Exception):
+        pass
 
 
 def _local_name(tag: str) -> str:
@@ -66,9 +74,12 @@ def parse_torznab_xml(xml_text: str) -> List[Dict[str, Any]]:
     if not xml_text or not xml_text.strip():
         return []
 
+    if "<!DOCTYPE" in xml_text.upper() or "<!ENTITY" in xml_text.upper():
+        return []
+
     try:
-        root = ET.fromstring(xml_text)
-    except ET.ParseError:
+        root = DefusedElementTree.fromstring(xml_text)
+    except (DefusedElementTree.ParseError, DefusedXmlException):
         return []
 
     items = root.findall(".//item")

@@ -3,16 +3,15 @@
 
 services:
   shelfmark:
-    image: shelfmark-dev
+    image: shelfmark
     container_name: shelfmark
     build:
       context: .
       dockerfile: Dockerfile
       target: shelfmark
-    cap_add:
-      - SYS_PTRACE
     environment:
-      DEBUG: true
+      DEBUG: "false"
+      SESSION_COOKIE_SECURE: "true"
       PUID: 1000
       PGID: 1000
     labels:
@@ -35,8 +34,6 @@ services:
       traefik.http.services.books-shelfmark.loadbalancer.server.port: "8084"
     networks:
       - saltbox
-    ports:
-      - 8084:8084
     restart: unless-stopped
     volumes:
       - ./config:/config

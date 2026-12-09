@@ -5,19 +5,19 @@ from functools import wraps
 from typing import Any, Callable, Mapping, Optional
 
 from flask import Flask, jsonify, request, session
+from werkzeug.security import check_password_hash
 from shelfmark.core.signup_provisioning import get_warnings, set_password
 
-from shelfmark.config.env import CWA_DB_PATH
 from shelfmark.core.auth_modes import (
     AUTH_SOURCE_BUILTIN,
     AUTH_SOURCE_CWA,
     AUTH_SOURCE_OIDC,
     AUTH_SOURCE_PROXY,
-    determine_auth_mode,
-    has_local_password_admin,
+    load_active_auth_mode,
     normalize_auth_source,
 )
 from shelfmark.core.logger import setup_logger
+from shelfmark.core.session_auth import stamp_session_nonce
 from shelfmark.core.settings_registry import load_config_file
 from shelfmark.core.user_db import UserDB
 
@@ -27,16 +27,8 @@ MIN_PASSWORD_LENGTH = 4
 
 
 def _get_auth_mode() -> str:
-    """Get current auth mode from config."""
-    try:
-        config = load_config_file("security")
-        return determine_auth_mode(
-            config,
-            CWA_DB_PATH,
-            has_local_admin=has_local_password_admin(),
-        )
-    except Exception:
-        return "none"
+    """Get current auth mode from config, failing closed on error."""
+    return load_active_auth_mode()
 
 
 def _require_authenticated_user(f: Callable[..., Any]) -> Callable[..., Any]:
@@ -216,6 +208,11 @@ def register_self_user_routes(app: Flask, user_db: UserDB) -> None:
         auth_source = capabilities["authSource"]
 
         password = data.get("password", "")
+        if password is None:
+            password = ""
+        if not isinstance(password, str):
+            return jsonify({"error": "Password must be a string"}), 400
+
         password_warnings: list[str] = []
         if password:
             if not capabilities["canSetPassword"]:
@@ -227,7 +224,12 @@ def register_self_user_routes(app: Flask, user_db: UserDB) -> None:
                 ), 400
             if len(password) < MIN_PASSWORD_LENGTH:
                 return jsonify({"error": f"Password must be at least {MIN_PASSWORD_LENGTH} characters"}), 400
-            password_warnings = get_warnings(set_password(user_db, user, password))
+            if user.get("password_hash"):
+                current_password = data.get("current_password")
+                if not isinstance(current_password, str) or not current_password:
+                    return jsonify({"error": "Current password is required"}), 400
+                if not check_password_hash(user["password_hash"], current_password):
+                    return jsonify({"error": "Current password is incorrect"}), 400
 
         user_fields: dict[str, Any] = {}
         if "email" in data:
@@ -273,6 +275,10 @@ def register_self_user_routes(app: Flask, user_db: UserDB) -> None:
                 }
             ), 400
 
+        # Everything is validated; apply writes only now so a 400 never leaves partial state.
+        if password:
+            password_warnings = get_warnings(set_password(user_db, user, password))
+
         for field in ("email", "display_name"):
             if field in user_fields and user_fields[field] == user.get(field):
                 user_fields.pop(field)
@@ -283,6 +289,10 @@ def register_self_user_routes(app: Flask, user_db: UserDB) -> None:
         updated = user_db.get_user(user_id=user_id)
         if not updated:
             return jsonify({"error": "User not found"}), 404
+
+        # Keep the caller's own session valid after rotating session_nonce on password change.
+        if password:
+            stamp_session_nonce(session, updated)
 
         result = _serialize_self_user(updated, _get_auth_mode())
         if password_warnings:

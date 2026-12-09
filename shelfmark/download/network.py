@@ -45,7 +45,7 @@ def should_bypass_proxy(url: str) -> bool:
         parsed = urllib.parse.urlparse(url)
         hostname = (parsed.hostname or "").lower()
     except Exception as e:
-        logger.debug(f"Failed to parse URL for proxy bypass check: {url} - {e}")
+        logger.debug("Failed to parse URL for proxy bypass check: %s", e)
         return False
 
     if not hostname:

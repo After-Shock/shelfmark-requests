@@ -99,6 +99,14 @@ def prepare_custom_script_execution(
     )
 
 
+def _target_argument(execution: CustomScriptExecution) -> str:
+    """Format target as one argv entry; prefix relative names starting with '-' with './'."""
+    target = str(execution.target_arg)
+    if execution.mode == "relative" and target.startswith("-"):
+        return f"./{target}"
+    return target
+
+
 def run_custom_script(
     execution: CustomScriptExecution,
     *,
@@ -125,7 +133,7 @@ def run_custom_script(
         stdin = None if execution.payload_json is not None else subprocess.DEVNULL
         result = run_blocking_io(
             subprocess.run,
-            [execution.script_path, str(execution.target_arg)],
+            [execution.script_path, _target_argument(execution)],
             check=True,
             timeout=timeout_seconds,
             capture_output=True,

@@ -202,13 +202,10 @@ def _move_to_prerelease_if_future_release(
 
 
 def _get_auth_mode():
-    """Get current auth mode from config."""
-    try:
-        from shelfmark.core.settings_registry import load_config_file
-        config = load_config_file("security")
-        return config.get("AUTH_METHOD", "none")
-    except Exception:
-        return "none"
+    """Get current auth mode from config (fails closed on read error)."""
+    from shelfmark.core.auth_modes import load_active_auth_mode
+
+    return load_active_auth_mode()
 
 
 def _require_auth(f):

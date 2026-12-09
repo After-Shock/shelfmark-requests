@@ -22,7 +22,7 @@ from shelfmark.release_sources.direct_download import SearchUnavailable
 from shelfmark.config.settings import _SUPPORTED_BOOK_LANGUAGE
 from shelfmark.config.env import (
     BUILD_VERSION, CONFIG_DIR, CWA_DB_PATH, DEBUG,
-    FLASK_HOST, FLASK_PORT, RELEASE_VERSION,
+    FLASK_HOST, FLASK_PORT, RELEASE_VERSION, SOCKETIO_ALLOWED_ORIGINS,
     _is_config_dir_writable,
 )
 from shelfmark.core.config import config as app_config
@@ -34,8 +34,11 @@ from shelfmark.core.auth_modes import (
     get_auth_check_admin_status,
     has_local_password_admin,
     is_settings_or_onboarding_path,
+    load_active_auth_mode,
     requires_admin_for_settings_access,
 )
+from shelfmark.core.session_auth import revalidate_session, stamp_session_nonce
+from shelfmark.core.socketio_origins import build_cors_allowed_origins
 from shelfmark.core.content_types import (
     get_source_content_type_capabilities,
     normalize_content_type,
@@ -68,7 +71,7 @@ async_mode = 'gevent'
 socketio_path = f"{BASE_PATH}/socket.io" if BASE_PATH else "/socket.io"
 socketio = SocketIO(
     app,
-    cors_allowed_origins="*",
+    cors_allowed_origins=build_cors_allowed_origins(SOCKETIO_ALLOWED_ORIGINS),
     async_mode=async_mode,
     logger=False,
     engineio_logger=False,
@@ -78,7 +81,6 @@ socketio = SocketIO(
     ping_interval=25,  # Send ping every 25 seconds
     # Allow both websocket and polling for better compatibility
     transports=['websocket', 'polling'],
-    # Enable CORS for all origins (you can restrict this in production)
     allow_upgrades=True,
     # Important for proxies that buffer
     http_compression=True
@@ -180,7 +182,7 @@ def cleanup_old_lockouts() -> None:
     ]
     for username in expired_users:
         logger.info(f"Lockout expired for user: {username}")
-        del failed_login_attempts[username]
+        failed_login_attempts.pop(username, None)
 
 def is_account_locked(username: str) -> bool:
     """Check if an account is currently locked due to failed login attempts."""
@@ -215,8 +217,7 @@ def record_failed_login(username: str, ip_address: str) -> bool:
 
 def clear_failed_logins(username: str) -> None:
     """Clear failed login attempts for a user after successful login."""
-    if username in failed_login_attempts:
-        del failed_login_attempts[username]
+    if failed_login_attempts.pop(username, None) is not None:
         logger.debug(f"Cleared failed login attempts for user: {username}")
 
 
@@ -230,22 +231,8 @@ def get_client_ip() -> str:
 
 
 def get_auth_mode() -> str:
-    """Determine which authentication mode is active.
-
-    Uses configured AUTH_METHOD plus runtime prerequisites.
-    Returns "none" when config is invalid or unavailable.
-    """
-    from shelfmark.core.settings_registry import load_config_file
-
-    try:
-        security_config = load_config_file("security")
-        return determine_auth_mode(
-            security_config,
-            CWA_DB_PATH,
-            has_local_admin=has_local_password_admin(user_db),
-        )
-    except Exception:
-        return "none"
+    """Determine which authentication mode is active, failing closed on errors."""
+    return load_active_auth_mode(user_db)
 
 
 _AUDIOBOOK_CATEGORY_RANGE = (3030, 3049)
@@ -391,6 +378,19 @@ app.config.update(
 logger.info(f"Session cookie secure setting: {SESSION_COOKIE_SECURE} (from env: {SESSION_COOKIE_SECURE_ENV})")
 logger.info(f"Session cookie name: {SESSION_COOKIE_NAME}")
 
+@app.before_request
+def revalidate_authenticated_session():
+    """Ensure signed-in sessions still match live user state & session_nonce."""
+    if "user_id" not in session:
+        return None
+    try:
+        revalidate_session(session, user_db=user_db, auth_mode=get_auth_mode())
+    except Exception as e:
+        logger.warning(f"Session revalidation failed: {e}")
+        session.clear()
+    return None
+
+
 def login_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
@@ -486,6 +486,18 @@ def favicon(_: Any = None) -> Response:
     """
     return send_from_directory(FRONTEND_DIST, 'favicon.ico', mimetype='image/vnd.microsoft.icon')
 
+def admin_required(f):
+    """Require an authenticated admin session (no-op in explicit auth_mode='none')."""
+    @wraps(f)
+    @login_required
+    def decorated_function(*args, **kwargs):
+        auth_mode = get_auth_mode()
+        if auth_mode != "none" and not session.get("is_admin", False):
+            return jsonify({"error": "Admin access required"}), 403
+        return f(*args, **kwargs)
+    return decorated_function
+
+
 if DEBUG:
     import subprocess
 
@@ -495,7 +507,7 @@ if DEBUG:
         from shelfmark.bypass.internal_bypasser import _cleanup_orphan_processes as _stop_gui
 
     @app.route('/api/debug', methods=['GET'])
-    @login_required
+    @admin_required
     def debug() -> Union[Response, Tuple[Response, int]]:
         """
         This will run the /app/genDebug.sh script, which will generate a debug zip with all the logs
@@ -524,13 +536,13 @@ if DEBUG:
             )
         except subprocess.CalledProcessError as e:
             logger.error_trace(f"Debug script error: {e}, stdout: {e.stdout}, stderr: {e.stderr}")
-            return jsonify({"error": f"Debug script failed: {e.stderr}"}), 500
+            return jsonify({"error": "Debug script failed"}), 500
         except Exception as e:
             logger.error_trace(f"Debug endpoint error: {e}")
-            return jsonify({"error": str(e)}), 500
+            return jsonify({"error": "Debug archive generation failed"}), 500
 
     @app.route('/api/restart', methods=['GET'])
-    @login_required
+    @admin_required
     def restart() -> Union[Response, Tuple[Response, int]]:
         """
         Restart the application
@@ -576,10 +588,10 @@ def api_search() -> Union[Response, Tuple[Response, int]]:
         return jsonify(books)
     except SearchUnavailable as e:
         logger.warning(f"Search unavailable: {e}")
-        return jsonify({"error": str(e)}), 503
+        return jsonify({"error": "Search service unavailable"}), 503
     except Exception as e:
         logger.error_trace(f"Search error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Search failed"}), 500
 
 @app.route('/api/info', methods=['GET'])
 @login_required
@@ -604,7 +616,7 @@ def api_info() -> Union[Response, Tuple[Response, int]]:
         return jsonify({"error": "Book not found"}), 404
     except Exception as e:
         logger.error_trace(f"Info error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Failed to fetch book info"}), 500
 
 @app.route('/api/download', methods=['GET', 'POST'])
 @login_required
@@ -636,7 +648,7 @@ def api_download() -> Union[Response, Tuple[Response, int]]:
         return jsonify({"error": error_msg or "Failed to queue book"}), 500
     except Exception as e:
         logger.error_trace(f"Download error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Download failed"}), 500
 
 
 @app.route('/api/releases/download', methods=['POST'])
@@ -689,7 +701,7 @@ def api_download_release() -> Union[Response, Tuple[Response, int]]:
         return jsonify({"error": error_msg or "Failed to queue release"}), 500
     except Exception as e:
         logger.error_trace(f"Release download error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Release download failed"}), 500
 
 
 @app.route('/api/config', methods=['GET'])
@@ -734,7 +746,7 @@ def api_config() -> Union[Response, Tuple[Response, int]]:
         return jsonify(config)
     except Exception as e:
         logger.error_trace(f"Config error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Failed to load config"}), 500
 
 @app.route('/api/health', methods=['GET'])
 def api_health() -> Union[Response, Tuple[Response, int]]:
@@ -956,7 +968,7 @@ def api_status() -> Union[Response, Tuple[Response, int]]:
         return jsonify(status)
     except Exception as e:
         logger.error_trace(f"Status error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Failed to fetch status"}), 500
 
 @app.route('/api/localdownload', methods=['GET'])
 @login_required
@@ -1017,29 +1029,13 @@ def api_cover(cover_id: str) -> Union[Response, Tuple[Response, int]]:
     """
     try:
         import base64
-        from shelfmark.core.image_cache import get_image_cache
+        from shelfmark.core.image_cache import cover_cache_key, get_image_cache
         from shelfmark.config.env import is_covers_cache_enabled
 
         # Check if caching is enabled
         if not is_covers_cache_enabled():
             return jsonify({"error": "Cover caching is disabled"}), 404
 
-        cache = get_image_cache()
-
-        # Try to get from cache first
-        cached = cache.get(cover_id)
-        if cached:
-            image_data, content_type = cached
-            response = app.response_class(
-                response=image_data,
-                status=200,
-                mimetype=content_type
-            )
-            response.headers['Cache-Control'] = 'public, max-age=86400'
-            response.headers['X-Cache'] = 'HIT'
-            return response
-
-        # Cache miss - get URL from query parameter
         encoded_url = request.args.get('url')
         if not encoded_url:
             return jsonify({"error": "Cover URL not provided"}), 404
@@ -1053,8 +1049,24 @@ def api_cover(cover_id: str) -> Union[Response, Tuple[Response, int]]:
         if not is_safe_remote_http_url(original_url):
             return jsonify({"error": "Invalid cover URL"}), 400
 
+        # Key cache by URL hash so a caller cannot poison another book's cover_id.
+        cache = get_image_cache()
+        cache_key = cover_cache_key(original_url)
+
+        cached = cache.get(cache_key)
+        if cached:
+            image_data, content_type = cached
+            response = app.response_class(
+                response=image_data,
+                status=200,
+                mimetype=content_type
+            )
+            response.headers['Cache-Control'] = 'public, max-age=86400'
+            response.headers['X-Cache'] = 'HIT'
+            return response
+
         # Fetch and cache the image
-        result = cache.fetch_and_cache(cover_id, original_url)
+        result = cache.fetch_and_cache(cache_key, original_url)
         if not result:
             return jsonify({"error": "Failed to fetch cover image"}), 404
 
@@ -1070,7 +1082,7 @@ def api_cover(cover_id: str) -> Union[Response, Tuple[Response, int]]:
 
     except Exception as e:
         logger.error_trace(f"Cover fetch error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Cover fetch failed"}), 500
 
 
 @app.route('/api/download/<path:book_id>/cancel', methods=['DELETE'])
@@ -1110,7 +1122,7 @@ def api_cancel_download(book_id: str) -> Union[Response, Tuple[Response, int]]:
         return jsonify({"error": "Failed to cancel download or book not found"}), 404
     except Exception as e:
         logger.error_trace(f"Cancel download error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Cancel download failed"}), 500
 
 @app.route('/api/queue/clear', methods=['DELETE'])
 @login_required
@@ -1136,7 +1148,7 @@ def api_clear_completed() -> Union[Response, Tuple[Response, int]]:
         return jsonify({"status": "cleared", "removed_count": removed_count})
     except Exception as e:
         logger.error_trace(f"Clear completed error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Failed to clear completed downloads"}), 500
 
 @app.errorhandler(404)
 def not_found_error(error: Exception) -> Union[Response, Tuple[Response, int]]:
@@ -1270,6 +1282,7 @@ def api_login() -> Union[Response, Tuple[Response, int]]:
                     session['user_id'] = username
                     session['db_user_id'] = db_user["id"]
                     session['is_admin'] = is_admin
+                    stamp_session_nonce(session, db_user)
                     session.permanent = remember_me
                     clear_failed_logins(username)
                     logger.info(f"Login successful for user '{username}' from IP {ip_address} ({auth_mode} auth, is_admin={is_admin}, remember_me={remember_me})")
@@ -1287,6 +1300,55 @@ def api_login() -> Union[Response, Tuple[Response, int]]:
     except Exception as e:
         logger.error_trace(f"Login error: {e}")
         return jsonify({"error": "Login failed"}), 500
+
+@app.route('/api/auth/setup', methods=['POST'])
+def api_setup() -> Union[Response, Tuple[Response, int]]:
+    """First-run admin account setup. Only works when no users exist."""
+    if user_db is None:
+        return jsonify({"error": "User database not available"}), 503
+
+    if user_db.list_users():
+        return jsonify({"error": "Setup already completed"}), 403
+
+    data = request.get_json()
+    if not data or not isinstance(data, dict):
+        return jsonify({"error": "No data provided"}), 400
+
+    username = (data.get("username") or "").strip()
+    password = data.get("password", "")
+    email = (data.get("email") or "").strip() or None
+
+    if not username:
+        return jsonify({"error": "Username is required"}), 400
+    if not isinstance(password, str) or len(password) < 4:
+        return jsonify({"error": "Password must be at least 4 characters"}), 400
+
+    from werkzeug.security import generate_password_hash
+    from shelfmark.core.settings_registry import save_config_file
+
+    password_hash = generate_password_hash(password)
+    try:
+        new_user = user_db.create_user(
+            username=username,
+            password_hash=password_hash,
+            email=email,
+            role="admin",
+        )
+    except ValueError:
+        return jsonify({"error": "Username already exists"}), 409
+
+    save_config_file("security", {"AUTH_METHOD": "builtin"})
+    session['user_id'] = username
+    session['db_user_id'] = new_user["id"]
+    session['is_admin'] = True
+    stamp_session_nonce(session, new_user)
+    session.permanent = True
+    logger.info(f"Initial admin account created: '{username}'")
+    return jsonify({
+        "success": True,
+        "user": {"id": new_user["id"], "username": new_user["username"], "role": new_user["role"]},
+    }), 201
+
 
 @app.route('/api/auth/register', methods=['POST'])
 def api_register() -> Union[Response, Tuple[Response, int]]:
@@ -1323,6 +1385,14 @@ def api_register() -> Union[Response, Tuple[Response, int]]:
     invite = user_db.get_invite_code(invite_code)
     if not invite or invite.get("used_at"):
         return jsonify({"error": "Invalid or already used invite code"}), 403
+    if invite.get("expires_at"):
+        try:
+            expires_at = datetime.fromisoformat(str(invite["expires_at"]).replace("Z", "+00:00"))
+            now_cmp = datetime.now(expires_at.tzinfo) if expires_at.tzinfo else datetime.utcnow()
+            if expires_at <= now_cmp:
+                return jsonify({"error": "Invalid or expired invite code"}), 403
+        except ValueError:
+            return jsonify({"error": "Invalid or expired invite code"}), 403
 
     if not username:
         return jsonify({"error": "Username is required"}), 400
@@ -1397,6 +1467,7 @@ def api_register() -> Union[Response, Tuple[Response, int]]:
     session['user_id'] = username
     session['db_user_id'] = new_user["id"]
     session['is_admin'] = False
+    stamp_session_nonce(session, new_user)
     session.permanent = True
 
     logger.info(f"New user registered: '{username}'")
@@ -1707,7 +1778,7 @@ def api_metadata_search() -> Union[Response, Tuple[Response, int]]:
         })
     except Exception as e:
         logger.error_trace(f"Metadata search error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Metadata search failed"}), 500
 
 
 @app.route('/api/metadata/book/<provider>/<book_id>', methods=['GET'])
@@ -1758,7 +1829,7 @@ def api_metadata_book(provider: str, book_id: str) -> Union[Response, Tuple[Resp
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         logger.error_trace(f"Metadata book error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Failed to load book details"}), 500
 
 
 @app.route('/api/releases', methods=['GET'])
@@ -1913,7 +1984,8 @@ def api_releases() -> Union[Response, Tuple[Response, int]]:
                 errors.append(f"Unknown source: {source_name}")
             except Exception as e:
                 logger.warning(f"Release search failed for source {source_name}: {e}")
-                errors.append(f"{source_name}: {str(e)}")
+                from shelfmark.core.redaction import redact_secrets
+                errors.append(f"{source_name}: {redact_secrets(str(e))}")
 
         # Convert Release objects to dicts
         releases_data = [asdict(release) for release in all_releases]
@@ -1966,7 +2038,7 @@ def api_releases() -> Union[Response, Tuple[Response, int]]:
         return jsonify(response)
     except Exception as e:
         logger.error_trace(f"Releases search error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Release search failed"}), 500
 
 
 @app.route('/api/release-sources', methods=['GET'])
@@ -1984,7 +2056,7 @@ def api_release_sources() -> Union[Response, Tuple[Response, int]]:
         return jsonify(sources)
     except Exception as e:
         logger.error_trace(f"Release sources error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Failed to list release sources"}), 500
 
 
 @app.route('/api/settings', methods=['GET'])
@@ -2008,7 +2080,7 @@ def api_settings_get_all() -> Union[Response, Tuple[Response, int]]:
         return jsonify(data)
     except Exception as e:
         logger.error_trace(f"Settings get error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Failed to load settings"}), 500
 
 
 @app.route('/api/settings/<tab_name>', methods=['GET'])
@@ -2040,7 +2112,7 @@ def api_settings_get_tab(tab_name: str) -> Union[Response, Tuple[Response, int]]
         return jsonify(serialize_tab(tab, include_values=True))
     except Exception as e:
         logger.error_trace(f"Settings get tab error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Failed to load settings tab"}), 500
 
 
 @app.route('/api/settings/<tab_name>', methods=['PUT'])
@@ -2088,7 +2160,7 @@ def api_settings_update_tab(tab_name: str) -> Union[Response, Tuple[Response, in
             return jsonify(result), 400
     except Exception as e:
         logger.error_trace(f"Settings update error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Failed to update settings"}), 500
 
 
 @app.route('/api/settings/<tab_name>/action/<action_key>', methods=['POST'])
@@ -2125,7 +2197,7 @@ def api_settings_execute_action(tab_name: str, action_key: str) -> Union[Respons
             return jsonify(result), 400
     except Exception as e:
         logger.error_trace(f"Settings action error: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Settings action failed"}), 500
 
 
 # Catch-all route for React Router (must be last)
@@ -2147,6 +2219,10 @@ def catch_all(path: str) -> Response:
 @socketio.on('connect')
 def handle_connect():
     """Handle client connection."""
+    auth_mode = get_auth_mode()
+    if auth_mode != "none":
+        if "user_id" not in session or not revalidate_session(session, user_db=user_db, auth_mode=auth_mode):
+            return False
     logger.info("WebSocket client connected")
 
     # Track the connection (triggers warmup callbacks on first connect)

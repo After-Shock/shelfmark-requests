@@ -348,7 +348,11 @@ def _get_config_file_path(tab_name: str) -> Path:
     # Core settings tabs share the main settings.json file
     if tab_name in ("general", "search_mode"):
         return config_dir / "settings.json"
-    return config_dir / "plugins" / f"{tab_name}.json"
+    # Sanitize tab_name to prevent path traversal
+    safe_name = Path(tab_name).name
+    if not safe_name or safe_name != tab_name:
+        raise ValueError(f"Invalid tab name: {tab_name}")
+    return config_dir / "plugins" / f"{safe_name}.json"
 
 
 def _ensure_config_dir(tab_name: str) -> None:
@@ -867,6 +871,10 @@ def serialize_field(field: SettingsField, tab_name: str, include_value: bool = T
             elif not isinstance(value, list):
                 value = []
 
+        if isinstance(field, PasswordField):
+            # Passwords are masked in the UI and never echoed back to the API.
+            value = ""
+
         result["value"] = value if value is not None else ""
         result["fromEnv"] = is_value_from_env(field)
 
@@ -936,7 +944,33 @@ def execute_action(tab_name: str, action_key: str, current_values: Optional[Dict
                     # Check if callback accepts current_values parameter
                     sig = inspect.signature(field.callback)
                     if "current_values" in sig.parameters:
-                        return field.callback(current_values=current_values or {})
+                        from shelfmark.core.action_secrets import stored_secret_block_message
+
+                        field_map = {
+                            key: tab_field
+                            for key, (tab_field, _) in get_settings_field_map(
+                                tab_name=tab_name
+                            ).items()
+                        }
+                        values_to_pass = dict(current_values or {})
+                        if values_to_pass:
+                            # Never hand an empty password value of this tab to
+                            # an action; callbacks fall back to the stored secret.
+                            for key in list(values_to_pass.keys()):
+                                tab_field = field_map.get(key)
+                                if (
+                                    isinstance(tab_field, PasswordField)
+                                    and not values_to_pass[key]
+                                ):
+                                    values_to_pass.pop(key)
+
+                        blocked_message = stored_secret_block_message(
+                            tab_name, action_key, values_to_pass, field_map
+                        )
+                        if blocked_message is not None:
+                            return {"success": False, "message": blocked_message}
+
+                        return field.callback(current_values=values_to_pass)
                     else:
                         return field.callback()
                 except Exception as e:
@@ -1048,6 +1082,27 @@ def update_settings(tab_name: str, values: Dict[str, Any]) -> Dict[str, Any]:
         if skipped_env:
             message += f". Skipped (set via env): {', '.join(skipped_env)}"
         return {"success": True, "message": message, "updated": [], "requiresRestart": False}
+
+    # A new service address must not inherit a stored secret the request left blank.
+    from shelfmark.core.action_secrets import stored_secret_save_block_message
+
+    try:
+        blocked_message = stored_secret_save_block_message(tab_name, values_to_save)
+    except OSError:
+        logger.exception("Could not read the saved settings for %s", tab_name)
+        return {
+            "success": False,
+            "message": "Failed to save settings",
+            "updated": [],
+            "requiresRestart": False,
+        }
+    if blocked_message is not None:
+        return {
+            "success": False,
+            "message": blocked_message,
+            "updated": [],
+            "requiresRestart": False,
+        }
 
     # Call on_save handler if registered (for custom validation/transformation)
     on_save_handler = get_on_save_handler(tab_name)

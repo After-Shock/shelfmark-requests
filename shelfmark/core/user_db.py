@@ -1,7 +1,8 @@
 """SQLite user database for multi-user support."""
 
-import json
+import hashlib
 import os
+import secrets
 import sqlite3
 import threading
 from typing import Any, Dict, List, Optional
@@ -22,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
     auth_source   TEXT NOT NULL DEFAULT 'builtin',
     role          TEXT NOT NULL DEFAULT 'user',
     provisioned_services TEXT,
+    session_nonce TEXT,
     created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -51,6 +53,17 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
 CREATE INDEX IF NOT EXISTS idx_password_reset_codes_code
 ON password_reset_codes (code);
 """
+
+
+def new_session_nonce() -> str:
+    """Return a fresh session revocation token."""
+    return secrets.token_urlsafe(24)
+
+
+def hash_admin_reset_code(code: str) -> str:
+    """Hash an admin-issued password reset code for storage at rest."""
+    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    return f"admin:{digest}"
 
 
 def get_users_db_path(config_dir: Optional[str] = None) -> str:
@@ -106,7 +119,7 @@ class UserDB:
         self._lock = threading.Lock()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._db_path)
+        conn = sqlite3.connect(self._db_path, timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         return conn
@@ -123,6 +136,7 @@ class UserDB:
                 self._migrate_password_reset_tables(conn)
                 self._migrate_provisioned_services_column(conn)
                 self._migrate_request_limit_columns(conn)
+                self._migrate_session_nonce_column(conn)
                 conn.execute("""CREATE TABLE IF NOT EXISTS library_accounts (
                     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     service TEXT NOT NULL, account_id TEXT NOT NULL, username TEXT NOT NULL,
@@ -136,6 +150,20 @@ class UserDB:
                 conn.execute("PRAGMA journal_mode=WAL")
             finally:
                 conn.close()
+
+    def _migrate_session_nonce_column(self, conn: sqlite3.Connection) -> None:
+        """Ensure every user has a non-empty session_nonce for immediate session revocation."""
+        column_names = {str(col["name"]) for col in conn.execute("PRAGMA table_info(users)")}
+        if "session_nonce" not in column_names:
+            conn.execute("ALTER TABLE users ADD COLUMN session_nonce TEXT")
+        rows = conn.execute(
+            "SELECT id FROM users WHERE session_nonce IS NULL OR session_nonce = ''"
+        ).fetchall()
+        for row in rows:
+            conn.execute(
+                "UPDATE users SET session_nonce = ? WHERE id = ?",
+                (new_session_nonce(), row["id"]),
+            )
 
     def _migrate_auth_source_column(self, conn: sqlite3.Connection) -> None:
         """Ensure users.auth_source exists and backfill historical rows."""
@@ -344,7 +372,13 @@ class UserDB:
                    WHERE prc.code NOT LIKE 'self:%'
                    ORDER BY prc.used_at IS NOT NULL, prc.created_at DESC, prc.id DESC"""
             ).fetchall()
-            return [dict(r) for r in rows]
+            results = []
+            for r in rows:
+                entry = dict(r)
+                if isinstance(entry.get("code"), str) and entry["code"].startswith("admin:"):
+                    entry["code"] = "(shown once when created)"
+                results.append(entry)
+            return results
         finally:
             conn.close()
 
@@ -352,8 +386,14 @@ class UserDB:
         """Consume a valid reset code and return the target user.
 
         username=None matches on the code alone (emailed self-service links,
-        whose codes are long random tokens).
+        whose codes are long random tokens). Supports hashed admin reset codes
+        (``admin:<sha256>``) as well as legacy plaintext rows.
         """
+        hashed_admin = (
+            hash_admin_reset_code(code)
+            if code and not code.startswith(("self:", "admin:"))
+            else code
+        )
         with self._lock:
             conn = self._connect()
             try:
@@ -361,11 +401,11 @@ class UserDB:
                     """SELECT prc.id AS reset_id, users.*
                        FROM password_reset_codes prc
                        JOIN users ON users.id = prc.user_id
-                       WHERE prc.code = ?
+                       WHERE (prc.code = ? OR prc.code = ?)
                          AND (? IS NULL OR LOWER(users.username) = LOWER(?))
                          AND prc.used_at IS NULL
                          AND prc.expires_at > CURRENT_TIMESTAMP""",
-                    (code, username, username),
+                    (code, hashed_admin, username, username),
                 ).fetchone()
                 if not row:
                     return None
@@ -432,9 +472,9 @@ class UserDB:
             try:
                 cursor = conn.execute(
                     """INSERT INTO users (
-                           username, email, display_name, password_hash, oidc_subject, auth_source, role
+                           username, email, display_name, password_hash, oidc_subject, auth_source, role, session_nonce
                        )
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         username,
                         email,
@@ -443,6 +483,7 @@ class UserDB:
                         oidc_subject,
                         auth_source,
                         role,
+                        new_session_nonce(),
                     ),
                 )
                 conn.commit()
@@ -489,6 +530,41 @@ class UserDB:
             "SELECT * FROM retired_library_accounts WHERE user_id = ?", (user_id,))]
         return user
 
+    def has_local_password_admin(self) -> bool:
+        """Return True if at least one admin with a password hash exists."""
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM users WHERE role = 'admin' AND password_hash IS NOT NULL AND password_hash != '' LIMIT 1"
+            ).fetchone()
+            return row is not None
+        finally:
+            conn.close()
+
+    def get_user_auth_state(self, user_id: int) -> Optional[Dict[str, Any]]:
+        """Lightweight single-row lookup for session revalidation (avoids 1+2N library queries)."""
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT id, username, role, auth_source, session_nonce FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+    def rotate_session_nonce(self, user_id: int) -> str:
+        """Rotate a user's session_nonce, immediately revoking all other sessions."""
+        nonce = new_session_nonce()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("UPDATE users SET session_nonce = ? WHERE id = ?", (nonce, user_id))
+                conn.commit()
+            finally:
+                conn.close()
+        return nonce
+
     _ALLOWED_UPDATE_COLUMNS = {
         "email",
         "display_name",
@@ -499,10 +575,11 @@ class UserDB:
         "provisioned_services",
         "weekly_request_limit",
         "weekly_report_limit",
+        "session_nonce",
     }
 
     def update_user(self, user_id: int, **kwargs) -> None:
-        """Update user fields. Raises ValueError if user not found or invalid column."""
+        """Update user fields. Automatically rotates session_nonce on password_hash change."""
         if not kwargs:
             return
         for k in kwargs:
@@ -510,6 +587,8 @@ class UserDB:
                 raise ValueError(f"Invalid column: {k}")
         if "auth_source" in kwargs and kwargs["auth_source"] not in self._VALID_AUTH_SOURCES:
             raise ValueError(f"Invalid auth_source: {kwargs['auth_source']}")
+        if "password_hash" in kwargs and "session_nonce" not in kwargs:
+            kwargs["session_nonce"] = new_session_nonce()
         with self._lock:
             conn = self._connect()
             try:

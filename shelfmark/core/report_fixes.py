@@ -1,7 +1,6 @@
 """Report triage and status transitions (the fixers themselves land in later tasks)."""
 
 import json
-import logging
 import os
 import shutil
 import threading
@@ -10,11 +9,12 @@ from typing import Optional
 
 from shelfmark.core import report_db
 from shelfmark.core.audiobookshelf import abs_client, item_matches, local_path_for, local_root_for
+from shelfmark.core.logger import setup_logger
 from shelfmark.core.models import QueueStatus
 from shelfmark.core.request_routes import _send_pushover, find_release_candidates
 from shelfmark.core.user_db import UserDB
 
-logger = logging.getLogger(__name__)
+logger = setup_logger(__name__)
 _request_db = None
 _user_db: Optional[UserDB] = None
 

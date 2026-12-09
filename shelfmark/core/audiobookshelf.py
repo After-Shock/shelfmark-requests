@@ -1,7 +1,6 @@
 """Audiobookshelf library client with in-memory cache for duplicate detection."""
 
 import difflib
-import logging
 import re
 import threading
 import time
@@ -11,8 +10,9 @@ from typing import Any, Optional
 import requests as http_requests
 
 from shelfmark.core.config import config
+from shelfmark.core.logger import setup_logger
 
-logger = logging.getLogger(__name__)
+logger = setup_logger(__name__)
 
 _REFRESH_INTERVAL = 3600  # 1 hour
 _TITLE_STOP_WORDS = {"a", "an", "and", "of", "the"}

@@ -1,7 +1,6 @@
 """Routes for media issue reports."""
 
 import json
-import logging
 import os
 import threading
 from pathlib import Path
@@ -12,11 +11,12 @@ from shelfmark.core import report_db, report_fixes, request_quota
 from shelfmark.core.audiobookshelf import _titles_match, _titles_without_series, abs_client
 from shelfmark.core import calibre_library
 from shelfmark.core.calibre_library import find_matches as calibre_find_matches
+from shelfmark.core.logger import setup_logger
 from shelfmark.core.request_routes import (
     _get_db_user_id, _is_admin, _quota_user, _require_admin, _require_auth, _send_pushover,
 )
 
-logger = logging.getLogger(__name__)
+logger = setup_logger(__name__)
 
 _PROBLEM_TYPES = (
     "wrong_language", "wrong_edition", "broken_file", "audio_problem",
