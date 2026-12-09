@@ -2109,3 +2109,19 @@ class TestTorrentMatchesId:
 
         assert _torrent_matches_download_id(MockTorrent(hash_val="different"), "requested") is False
         assert _torrent_matches_download_id(object(), "requested") is False
+
+
+def test_owner_tag_always_added(monkeypatch):
+    """Torrents Shelfmark adds carry its tag, alongside any configured ones."""
+    config_values = {"QBITTORRENT_URL": "http://localhost:8080", "QBITTORRENT_TAG": "books"}
+    monkeypatch.setattr(
+        "shelfmark.download.clients.qbittorrent.config.get",
+        lambda key, default="": config_values.get(key, default),
+    )
+    with patch.dict("sys.modules", {"qbittorrentapi": MagicMock(Client=MagicMock())}):
+        import importlib
+
+        import shelfmark.download.clients.qbittorrent as qb_module
+
+        importlib.reload(qb_module)
+        assert qb_module.QBittorrentClient()._tags == ["books", "shelfmark"]

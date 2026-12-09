@@ -71,3 +71,21 @@ def test_audiobookbay_registers_with_the_source_registry():
         "assert 'audiobookbay' in {s['name'] for s in l()}"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_dead_torrent_removed_only_when_ours():
+    """A dead-swarm torrent is deleted (with files) only if Shelfmark added or tagged it."""
+    remove = AudiobookBayHandler._remove_dead_torrent
+    for added, tagged, message, expected in [
+        (True, False, "No seeders: no complete copy available after 2 h", True),
+        (False, True, "No peers: torrent metadata never arrived (20 min)", True),
+        (False, False, "No seeders: no complete copy available after 2 h", False),
+        (True, True, "Torrent not found in qBittorrent", False),
+    ]:
+        client = MagicMock()
+        client.is_owned.return_value = tagged
+        assert remove(None, client, "abc", "torrent", message, added) is expected
+        if expected:
+            client.remove.assert_called_once_with("abc", delete_files=True)
+        else:
+            client.remove.assert_not_called()

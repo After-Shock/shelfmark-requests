@@ -35,6 +35,10 @@ ABS_SCAN_WAIT_SECONDS = 600
 ABS_SCAN_POLL_SECONDS = 15
 
 
+# Errors meaning the swarm is dead (see qbittorrent.get_status): safe to delete our own torrent.
+_DEAD_TORRENT_PREFIXES = ("No seeders:", "No peers:")
+
+
 @dataclass(frozen=True)
 class DownloadRequest:
     """Source-specific download parameters resolved before sending to a client."""
@@ -366,6 +370,20 @@ class ExternalClientHandler(DownloadHandler, ABC):
             logger.warning(
                 f"Failed to remove download {download_id} from {client.name} after {reason}: {e}"
             )
+
+    def _remove_dead_torrent(
+        self, client, download_id: str, protocol: str, message: Optional[str], added_by_shelfmark: bool
+    ) -> bool:
+        """Delete a torrent nobody seeds (and its partial data), but only one Shelfmark added."""
+        if protocol != "torrent" or not (message or "").startswith(_DEAD_TORRENT_PREFIXES):
+            return False
+        is_owned = getattr(client, "is_owned", None)
+        if not added_by_shelfmark and not (is_owned and is_owned(download_id)):
+            logger.info("Dead torrent %s was not added by Shelfmark; leaving it in %s", download_id, client.name)
+            return False
+        if client.remove(download_id, delete_files=True):
+            logger.info("Removed dead torrent %s from %s (%s)", download_id, client.name, message)
+        return True
 
     def _handle_cancelled_download(
         self,
@@ -813,7 +831,8 @@ class ExternalClientHandler(DownloadHandler, ABC):
                         logger.error(f"Download {download_id} error state: {status.message}")
 
                     status_callback("error", status.message or "Download failed")
-                    self._safe_remove_download(client, download_id, protocol, "download error")
+                    if not self._remove_dead_torrent(client, download_id, protocol, status.message, added_by_shelfmark):
+                        self._safe_remove_download(client, download_id, protocol, "download error")
                     return None
 
                 # Reset not-found counter on successful status check
