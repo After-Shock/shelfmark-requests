@@ -1,5 +1,6 @@
 import { BookRequest, RequestCounts, RequestStatus } from '../types';
 import { theme } from '../theme';
+import { formatRelativeTime } from '../utils/requestDisplay';
 
 interface UserDashboardProps {
   requests: BookRequest[];
@@ -23,21 +24,6 @@ const STATUS_STYLES: Record<RequestStatus, { bg: string; text: string; label: st
   fulfilled: { bg: 'bg-green-500/20', text: 'text-green-700 dark:text-green-300', label: 'Fulfilled' },
   failed: { bg: 'bg-red-500/20', text: 'text-red-700 dark:text-red-300', label: 'Failed' },
   cancelled: { bg: 'bg-gray-500/20', text: 'text-gray-700 dark:text-gray-300', label: 'Cancelled' },
-};
-
-const formatRelativeTime = (dateString: string): string => {
-  const date = new Date(dateString + (dateString.endsWith('Z') ? '' : 'Z'));
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMin = Math.floor(diffMs / 60000);
-  const diffHr = Math.floor(diffMin / 60);
-  const diffDay = Math.floor(diffHr / 24);
-
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
-  if (diffHr < 24) return `${diffHr}h ago`;
-  if (diffDay < 30) return `${diffDay}d ago`;
-  return date.toLocaleDateString();
 };
 
 export const UserDashboard = ({

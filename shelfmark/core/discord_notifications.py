@@ -119,13 +119,16 @@ def build_book_available_embed(
     return embed
 
 
-def _post_embed(webhook_url: str, embed: dict) -> bool:
+def _post_embed(webhook_url: str, embed: dict, *, raise_on_error: bool = False) -> bool:
     """POST a single embed to a Discord webhook URL. Returns True on success."""
     payload = json.dumps({"embeds": [embed]}).encode("utf-8")
     req = urllib.request.Request(
         webhook_url,
         data=payload,
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "Shelfmark/1.0",
+        },
         method="POST",
     )
     try:
@@ -133,9 +136,13 @@ def _post_embed(webhook_url: str, embed: dict) -> bool:
             resp.read()
         return True
     except urllib.error.HTTPError as e:
+        if raise_on_error:
+            raise
         logger.warning(f"Discord webhook HTTP error {e.code}: {e.read()[:200]}")
         return False
     except Exception as e:
+        if raise_on_error:
+            raise
         logger.warning(f"Discord webhook failed: {e}")
         return False
 
@@ -215,16 +222,8 @@ def test_discord_connection(current_values: dict) -> dict:
         "description": "Discord webhook is configured correctly.",
         "color": _DISCORD_COLOR_NEW_REQUEST,
     }
-    payload = json.dumps({"embeds": [embed]}).encode("utf-8")
-    req = urllib.request.Request(
-        webhook_url,
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=10) as req_obj:
-            req_obj.read()
+        _post_embed(webhook_url, embed, raise_on_error=True)
         return {"success": True, "message": "Test notification sent to Discord"}
     except Exception as e:
         return {"success": False, "message": f"Discord test failed: {e}"}

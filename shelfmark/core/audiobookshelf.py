@@ -1,7 +1,5 @@
 """Audiobookshelf library client with in-memory cache for duplicate detection."""
 
-import difflib
-import re
 import threading
 import time
 from pathlib import Path, PurePosixPath
@@ -11,101 +9,18 @@ import requests as http_requests
 
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
+from shelfmark.core.text_matching import (  # noqa: F401 (re-exported for callers/tests)
+    _is_boundary_prefix_match,
+    _normalize,
+    _title_tokens,
+    _titles_match,
+    _titles_without_series,
+    item_matches,
+)
 
 logger = setup_logger(__name__)
 
 _REFRESH_INTERVAL = 3600  # 1 hour
-_TITLE_STOP_WORDS = {"a", "an", "and", "of", "the"}
-_BENIGN_SUFFIX_TOKENS = {
-    "adaptation",
-    "audio",
-    "audiobook",
-    "book",
-    "dramatized",
-    "dramatised",
-    "edition",
-    "enhanced",
-    "novel",
-    "unabridged",
-}
-
-
-def _normalize(s: str) -> str:
-    """Lowercase and strip punctuation for fuzzy comparison."""
-    return re.sub(r'[^\w\s]', '', s.lower()).strip()
-
-
-def _title_tokens(s: str) -> list[str]:
-    """Split a title into normalized tokens, dropping common filler words."""
-    return [token for token in _normalize(s).split() if token and token not in _TITLE_STOP_WORDS]
-
-
-def _is_boundary_prefix_match(query_title: str, item_title: str) -> bool:
-    """Return True when the item only adds benign suffix tokens to the query title."""
-    norm_query = _normalize(query_title)
-    norm_item = _normalize(item_title)
-    if not norm_query or not norm_item:
-        return False
-    if norm_query == norm_item:
-        return True
-    if not norm_item.startswith(f"{norm_query} "):
-        return False
-
-    suffix_tokens = [
-        token for token in norm_item[len(norm_query):].strip().split()
-        if token and token not in _TITLE_STOP_WORDS
-    ]
-    return bool(suffix_tokens) and set(suffix_tokens) <= _BENIGN_SUFFIX_TOKENS
-
-
-def _titles_match(query_title: str, item_title: str) -> bool:
-    """Return True when two titles are close enough to represent the same work."""
-    norm_query = _normalize(query_title)
-    norm_item = _normalize(item_title)
-    if not norm_query or not norm_item:
-        return False
-
-    if _is_boundary_prefix_match(query_title, item_title):
-        return True
-
-    query_tokens = set(_title_tokens(query_title))
-    item_tokens = set(_title_tokens(item_title))
-    if query_tokens and item_tokens:
-        if query_tokens == item_tokens:
-            return True
-
-    # Allow small typos only when the titles have the same token structure.
-    if len(_normalize(query_title).split()) == len(_normalize(item_title).split()):
-        return difflib.SequenceMatcher(None, norm_query, norm_item).ratio() >= 0.92
-
-    return False
-
-
-def _titles_without_series(item_title: str, series: str) -> list[str]:
-    """The title, plus the title without a leading series name.
-
-    ABS item "Riley Thorn and the Dead Guy Next Door" (series "Riley Thorn #1") is the
-    book a provider calls "The Dead Guy Next Door".
-    """
-    titles = [item_title]
-    norm_title = _normalize(item_title)
-    for name in series.split(','):
-        name = _normalize(re.sub(r'\s*#\s*[\d.]+\s*$', '', name))
-        match = name and re.match(rf'{re.escape(name)}\s+(?:and|in)\s+(.+)', norm_title)
-        if match:
-            titles.append(match.group(1))
-    return titles
-
-
-def item_matches(title: str, author: str, item: dict[str, Any]) -> bool:
-    """True when an ABS item ({'title','author','series'}) is the book title+author describe."""
-    if not any(_titles_match(title, t) for t in _titles_without_series(item.get('title', ''), item.get('series', ''))):
-        return False
-    norm_author = _normalize(author or '')
-    # ABS often lists the narrator too ("Therese Plummer/Eowyn Ivey"), so match any name.
-    item_authors = [_normalize(a) for a in re.split(r'[/,;&]', item.get('author', '') or '') if a.strip()]
-    return (not norm_author or not item_authors
-            or any(difflib.SequenceMatcher(None, norm_author, a).ratio() >= 0.70 for a in item_authors))
 
 
 class ABSClient:

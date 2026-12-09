@@ -22,6 +22,83 @@ import {
   resetReportLimits,
 } from '../../services/api';
 
+interface WeeklyQuotaCardProps {
+  title: string;
+  description: string;
+  ariaLabel: string;
+  inputValue: string;
+  onInputChange: (val: string) => void;
+  savedValue: number | null;
+  saving: boolean;
+  onSave: () => void;
+  confirmReset: boolean;
+  onConfirmResetChange: (val: boolean) => void;
+  onResetAll: () => void;
+}
+
+const WeeklyQuotaCard = ({
+  title,
+  description,
+  ariaLabel,
+  inputValue,
+  onInputChange,
+  savedValue,
+  saving,
+  onSave,
+  confirmReset,
+  onConfirmResetChange,
+  onResetAll,
+}: WeeklyQuotaCardProps) => (
+  <div className="mb-4 p-4 rounded-lg border border-[var(--border-muted)] bg-[var(--bg-soft)] space-y-3">
+    <div>
+      <h4 className="text-sm font-medium">{title}</h4>
+      <p className="text-xs opacity-60">{description}</p>
+    </div>
+    <div className="flex flex-wrap items-center gap-2">
+      <input
+        type="number"
+        min={0}
+        max={100}
+        step={1}
+        value={inputValue}
+        onChange={(e) => onInputChange(e.target.value)}
+        className="w-24 px-3 py-1.5 rounded-lg border border-[var(--border-muted)] bg-[var(--bg-soft)] text-sm"
+        aria-label={ariaLabel}
+      />
+      <button
+        onClick={onSave}
+        disabled={saving || inputValue === String(savedValue ?? '')}
+        className="px-3 py-1.5 rounded-lg text-sm font-medium border border-[var(--border-muted)] hover:bg-[var(--hover-surface)] transition-colors disabled:opacity-50"
+      >
+        {saving ? 'Saving...' : 'Save Default'}
+      </button>
+      {confirmReset ? (
+        <>
+          <button
+            onClick={onResetAll}
+            className="px-3 py-1.5 rounded-lg text-sm font-medium bg-red-600 text-white hover:bg-red-700 transition-colors"
+          >
+            Confirm Reset
+          </button>
+          <button
+            onClick={() => onConfirmResetChange(false)}
+            className="px-3 py-1.5 rounded-lg text-sm font-medium border border-[var(--border-muted)] hover:bg-[var(--hover-surface)] transition-colors"
+          >
+            Cancel
+          </button>
+        </>
+      ) : (
+        <button
+          onClick={() => onConfirmResetChange(true)}
+          className="px-3 py-1.5 rounded-lg text-sm font-medium border border-[var(--border-muted)] hover:bg-[var(--hover-surface)] transition-colors"
+        >
+          Reset Everyone
+        </button>
+      )}
+    </div>
+  </div>
+);
+
 interface UsersPanelProps {
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
 }
@@ -411,107 +488,33 @@ export const UsersPanel = ({ onShowToast }: UsersPanelProps) => {
         </button>
       </div>
 
-      <div className="mb-4 p-4 rounded-lg border border-[var(--border-muted)] bg-[var(--bg-soft)] space-y-3">
-        <div>
-          <h4 className="text-sm font-medium">Weekly Request Limit</h4>
-          <p className="text-xs opacity-60">
-            Requests are approved automatically. Each user can make this many new requests a week; the count resets Monday at midnight Eastern. Admins are unlimited, and a denied request gives its slot back.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="number"
-            min={0}
-            max={100}
-            step={1}
-            value={defaultLimitInput}
-            onChange={(e) => setDefaultLimitInput(e.target.value)}
-            className="w-24 px-3 py-1.5 rounded-lg border border-[var(--border-muted)] bg-[var(--bg-soft)] text-sm"
-            aria-label="Default weekly request limit"
-          />
-          <button
-            onClick={handleSaveDefaultLimit}
-            disabled={savingDefaultLimit || defaultLimitInput === String(defaultLimit ?? '')}
-            className="px-3 py-1.5 rounded-lg text-sm font-medium border border-[var(--border-muted)] hover:bg-[var(--hover-surface)] transition-colors disabled:opacity-50"
-          >
-            {savingDefaultLimit ? 'Saving...' : 'Save Default'}
-          </button>
-          {confirmResetAll ? (
-            <>
-              <button
-                onClick={() => handleResetLimit()}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium bg-red-600 text-white hover:bg-red-700 transition-colors"
-              >
-                Confirm Reset
-              </button>
-              <button
-                onClick={() => setConfirmResetAll(false)}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium border border-[var(--border-muted)] hover:bg-[var(--hover-surface)] transition-colors"
-              >
-                Cancel
-              </button>
-            </>
-          ) : (
-            <button
-              onClick={() => setConfirmResetAll(true)}
-              className="px-3 py-1.5 rounded-lg text-sm font-medium border border-[var(--border-muted)] hover:bg-[var(--hover-surface)] transition-colors"
-            >
-              Reset Everyone
-            </button>
-          )}
-        </div>
-      </div>
+      <WeeklyQuotaCard
+        title="Weekly Request Limit"
+        description="Requests are approved automatically. Each user can make this many new requests a week; the count resets Monday at midnight Eastern. Admins are unlimited, and a denied request gives its slot back."
+        ariaLabel="Default weekly request limit"
+        inputValue={defaultLimitInput}
+        onInputChange={setDefaultLimitInput}
+        savedValue={defaultLimit}
+        saving={savingDefaultLimit}
+        onSave={handleSaveDefaultLimit}
+        confirmReset={confirmResetAll}
+        onConfirmResetChange={setConfirmResetAll}
+        onResetAll={() => handleResetLimit()}
+      />
 
-      <div className="mb-4 p-4 rounded-lg border border-[var(--border-muted)] bg-[var(--bg-soft)] space-y-3">
-        <div>
-          <h4 className="text-sm font-medium">Weekly Report Limit</h4>
-          <p className="text-xs opacity-60">
-            Each user can report this many problems a week; the count resets Monday at midnight Eastern. Admins are unlimited, and dismissing a report does not give the slot back.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="number"
-            min={0}
-            max={100}
-            step={1}
-            value={defaultReportLimitInput}
-            onChange={(e) => setDefaultReportLimitInput(e.target.value)}
-            className="w-24 px-3 py-1.5 rounded-lg border border-[var(--border-muted)] bg-[var(--bg-soft)] text-sm"
-            aria-label="Default weekly report limit"
-          />
-          <button
-            onClick={handleSaveDefaultReportLimit}
-            disabled={savingDefaultReportLimit || defaultReportLimitInput === String(defaultReportLimit ?? '')}
-            className="px-3 py-1.5 rounded-lg text-sm font-medium border border-[var(--border-muted)] hover:bg-[var(--hover-surface)] transition-colors disabled:opacity-50"
-          >
-            {savingDefaultReportLimit ? 'Saving...' : 'Save Default'}
-          </button>
-          {confirmResetAllReports ? (
-            <>
-              <button
-                onClick={() => handleResetReportLimit()}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium bg-red-600 text-white hover:bg-red-700 transition-colors"
-              >
-                Confirm Reset
-              </button>
-              <button
-                onClick={() => setConfirmResetAllReports(false)}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium border border-[var(--border-muted)] hover:bg-[var(--hover-surface)] transition-colors"
-              >
-                Cancel
-              </button>
-            </>
-          ) : (
-            <button
-              onClick={() => setConfirmResetAllReports(true)}
-              className="px-3 py-1.5 rounded-lg text-sm font-medium border border-[var(--border-muted)] hover:bg-[var(--hover-surface)] transition-colors"
-            >
-              Reset Everyone
-            </button>
-          )}
-        </div>
-      </div>
+      <WeeklyQuotaCard
+        title="Weekly Report Limit"
+        description="Each user can report this many problems a week; the count resets Monday at midnight Eastern. Admins are unlimited, and dismissing a report does not give the slot back."
+        ariaLabel="Default weekly report limit"
+        inputValue={defaultReportLimitInput}
+        onInputChange={setDefaultReportLimitInput}
+        savedValue={defaultReportLimit}
+        saving={savingDefaultReportLimit}
+        onSave={handleSaveDefaultReportLimit}
+        confirmReset={confirmResetAllReports}
+        onConfirmResetChange={setConfirmResetAllReports}
+        onResetAll={() => handleResetReportLimit()}
+      />
 
       <div className="mb-4 p-4 rounded-lg border border-[var(--border-muted)] bg-[var(--bg-soft)] space-y-3">
         <div className="flex items-center justify-between gap-3">

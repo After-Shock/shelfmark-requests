@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { StatusData, Book } from '../types';
 import { withBasePath } from '../utils/basePath';
+import { BookThumbnail } from './shared/BookThumbnail';
 
 interface DownloadsSidebarProps {
   isOpen: boolean;
@@ -32,38 +33,6 @@ if (!document.head.querySelector('style[data-wave-animation]')) {
   styleSheet.setAttribute('data-wave-animation', 'true');
   document.head.appendChild(styleSheet);
 }
-
-// Book thumbnail component with fallback
-const BookThumbnail = ({ preview, title }: { preview?: string; title?: string }) => {
-  if (!preview) {
-    return (
-      <div
-        className="w-16 h-24 rounded-tl bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-[8px] font-medium text-gray-500 dark:text-gray-400"
-        style={{ aspectRatio: '2/3' }}
-      >
-        No Cover
-      </div>
-    );
-  }
-
-  return (
-    <img
-      src={preview}
-      alt={title || 'Book cover'}
-      className="w-16 h-24 object-cover rounded-tl shadow-sm"
-      style={{ aspectRatio: '2/3' }}
-      onError={(e) => {
-        // Replace with placeholder on error
-        const target = e.target as HTMLImageElement;
-        const placeholder = document.createElement('div');
-        placeholder.className = 'w-16 h-24 rounded-tl bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-[8px] font-medium text-gray-500 dark:text-gray-400';
-        placeholder.style.aspectRatio = '2/3';
-        placeholder.textContent = 'No Cover';
-        target.replaceWith(placeholder);
-      }}
-    />
-  );
-};
 
 // Helper to get progress percentage based on status
 const getStatusProgress = (statusName: string, bookProgress?: number): number => {
@@ -206,7 +175,7 @@ export const DownloadsSidebar = ({
         <div className="flex gap-2">
           {/* Book Thumbnail - left side */}
           <div className="flex-shrink-0">
-            <BookThumbnail preview={book.preview} title={book.title} />
+            <BookThumbnail src={book.preview} title={book.title} />
           </div>
 
           {/* Book Info - right side */}

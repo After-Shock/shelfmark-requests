@@ -21,7 +21,7 @@ _CWA_ROLE_USER = 2 | 256
 
 # Columns that should not be cloned from an existing user row when creating a
 # new Calibre-Web account (identity/secret columns we set explicitly).
-_TEMPLATE_SKIP_COLUMNS = {"id", "name", "email", "password", "kobo_token", "kindle_mail"}
+_TEMPLATE_SKIP_COLUMNS = {"id", "name", "email", "password", "kobo_token", "kindle_mail", "remote_auth_token"}
 
 
 def _get_cwa_db_path() -> Optional[str]:
@@ -92,7 +92,7 @@ def provision_cwa_user(username: str, password: str, email: Optional[str] = None
         conn.row_factory = sqlite3.Row
         try:
             existing = conn.execute(
-                "SELECT name FROM user WHERE name = ?", (username,)
+                "SELECT name FROM user WHERE lower(name) = lower(?)", (username,)
             ).fetchone()
             if existing:
                 return {"status": "exists", "message": f"User '{username}' already exists in Calibre-Web"}
@@ -193,7 +193,7 @@ def find_cwa_user(username: str) -> Optional[dict[str, Any]]:
     db_path = _get_cwa_db_path()
     if not db_path:
         return None
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
     try:
         row = conn.execute(
             "SELECT name, password, email, id FROM user WHERE lower(name) = lower(?)", (username,)
@@ -210,7 +210,7 @@ def find_cwa_names_by_email(email: str) -> list[str]:
     db_path = _get_cwa_db_path()
     if not db_path or not email:
         return []
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
     try:
         rows = conn.execute(
             "SELECT name FROM user WHERE lower(trim(email)) = lower(trim(?))", (email,)
@@ -225,7 +225,7 @@ def get_cwa_mail_from() -> Optional[str]:
     db_path = _get_cwa_db_path()
     if not db_path:
         return None
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
     try:
         row = conn.execute("SELECT mail_from FROM settings").fetchone()
     finally:

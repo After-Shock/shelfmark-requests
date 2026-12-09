@@ -2,20 +2,44 @@
 
 from __future__ import annotations
 
-import difflib
 import os
-import re
 import sqlite3
+import threading
 from typing import Any, Optional
 
-from shelfmark.core.audiobookshelf import _normalize, _titles_match
+from shelfmark.core.text_matching import authors_match, titles_match
 
 _DEFAULT_DB_PATH = "/calibre-library/metadata.db"
+_cache_lock = threading.Lock()
+_rows_cache: tuple[str, float, list[tuple[Any, str, str]]] | None = None
 
 
 def _main_title(title: str) -> str:
     """Title without its subtitle ("Daggermouth: A Dark Dystopian Romance" -> "Daggermouth")."""
     return title.split(":", 1)[0]
+
+
+def _load_rows(path: str) -> list[tuple[Any, str, str]]:
+    """Return cached (id, title, authors) rows, refreshing whenever metadata.db mtime changes."""
+    global _rows_cache
+    mtime = os.path.getmtime(path)
+    with _cache_lock:
+        if _rows_cache is not None and _rows_cache[0] == path and _rows_cache[1] == mtime:
+            return _rows_cache[2]
+
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    try:
+        rows = conn.execute(
+            "SELECT b.id, b.title, group_concat(a.name, '&') FROM books b "
+            "LEFT JOIN books_authors_link l ON l.book = b.id "
+            "LEFT JOIN authors a ON a.id = l.author GROUP BY b.id"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    with _cache_lock:
+        _rows_cache = (path, mtime, rows)
+    return rows
 
 
 def find_match(title: str, author: str) -> Optional[dict[str, Any]]:
@@ -26,33 +50,21 @@ def find_match(title: str, author: str) -> Optional[dict[str, Any]]:
 def find_matches(title: str, author: str, limit: int = 5) -> list[dict[str, Any]]:
     """Return up to `limit` library books matching title (and author, when given).
 
-    None when the library isn't mounted. Errors reading it propagate; callers fail open.
+    Empty list when the library isn't mounted. Errors reading it propagate; callers fail open.
     """
     path = os.getenv("CALIBRE_LIBRARY_DB_PATH", _DEFAULT_DB_PATH)
     if not os.path.isfile(path):
         return []
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
-    try:
-        # ponytail: full scan per request (~10k books, a few ms); index titles if the library grows a lot.
-        rows = conn.execute(
-            "SELECT b.id, b.title, group_concat(a.name, '&') FROM books b "
-            "LEFT JOIN books_authors_link l ON l.book = b.id "
-            "LEFT JOIN authors a ON a.id = l.author GROUP BY b.id"
-        ).fetchall()
-    finally:
-        conn.close()
+    rows = _load_rows(path)
 
-    norm_author = _normalize(author or "")
     found: list[dict[str, Any]] = []
     for book_id, item_title, item_authors in rows:
-        if not (_titles_match(title, item_title or "")
-                or _titles_match(_main_title(title), _main_title(item_title or ""))):
-            continue
-        names = [_normalize(a) for a in re.split(r"[&,;/]", item_authors or "") if a.strip()]
-        # Same 0.70 author threshold as the Audiobookshelf check.
-        if not norm_author or not names or any(
-            difflib.SequenceMatcher(None, norm_author, n).ratio() >= 0.70 for n in names
+        if not (
+            titles_match(title, item_title or "")
+            or titles_match(_main_title(title), _main_title(item_title or ""))
         ):
+            continue
+        if authors_match(author, item_authors or ""):
             found.append({
                 "id": book_id,
                 "title": item_title,

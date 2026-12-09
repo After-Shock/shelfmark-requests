@@ -392,7 +392,7 @@ def general_settings():
         CheckboxField(
             key="ABS_USER_SYNC_ENABLED",
             label="Create Audiobookshelf Accounts on Signup",
-            description="Automatically create a matching account on your Audiobookshelf server when a user signs up here, using the same username and password. The API token above must belong to an ABS admin account. New ABS users have no library access until you grant it in ABS Settings → Users.",
+            description="Automatically create an active matching account on your Audiobookshelf server with access to all libraries when a user signs up here, using the same username and password. The API token above must belong to an ABS admin account.",
             default=False,
         ),
         HeadingField(
@@ -435,7 +435,7 @@ def general_settings():
         CheckboxField(
             key="PUSHOVER_ENABLED",
             label="Pushover Admin Notifications",
-            description="Send a Pushover push notification to the admin when a new book request is submitted.",
+            description="Send Pushover push notifications to the admin for actionable request and report alerts (needs action, series packs, awaiting approval, quota limits).",
             default=False,
         ),
         TextField(
@@ -461,7 +461,7 @@ def general_settings():
         CheckboxField(
             key="DISCORD_WEBHOOK_ENABLED",
             label="Enable Discord Notifications",
-            description="Send Discord notifications via webhook when book requests are submitted.",
+            description="Send Discord notifications via webhook for new requests, available books, and admin alerts.",
             default=False,
         ),
         TextField(

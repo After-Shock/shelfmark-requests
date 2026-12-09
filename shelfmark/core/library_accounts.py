@@ -18,7 +18,7 @@ def list_accounts(service):
         path = _get_cwa_db_path()
         if not path:
             raise AccountError('Calibre-Web database unavailable', 503)
-        with sqlite3.connect(f'file:{path}?mode=ro', uri=True) as conn:
+        with sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=10) as conn:
             return [{'id': str(r[0]), 'username': r[1], 'email': r[2]} for r in
                     conn.execute('SELECT id, name, email FROM user')]
     from shelfmark.core.abs_user_sync import _get_credentials, list_abs_users

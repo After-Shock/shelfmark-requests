@@ -4,6 +4,8 @@ import { deleteBookRequest, ReportAction } from '../services/api';
 import { theme } from '../theme';
 import { formatQuotaLeft } from '../utils/requestOutcome';
 import { PROBLEM_LABELS, reportStatusText } from '../utils/reportOutcome';
+import { formatRelativeTime } from '../utils/requestDisplay';
+import { BookThumbnail } from './shared/BookThumbnail';
 
 interface RequestsSidebarProps {
   isOpen: boolean;
@@ -92,54 +94,6 @@ export const STATUS_STYLES: Record<RequestStatus, { bg: string; text: string; la
   // What users see; admins get FAILED_ADMIN_STYLE.
   failed: { bg: 'bg-amber-500/20', text: 'text-amber-700 dark:text-amber-300', label: 'Needs review' },
   cancelled: { bg: 'bg-gray-500/20', text: 'text-gray-700 dark:text-gray-300', label: 'Cancelled' },
-};
-
-const isValidCoverUrl = (url?: string): boolean =>
-  !!url && (url.startsWith('http://') || url.startsWith('https://'));
-
-const BookThumbnail = ({ coverUrl, title }: { coverUrl?: string; title?: string }) => {
-  if (!isValidCoverUrl(coverUrl)) {
-    return (
-      <div
-        className="w-16 h-24 rounded-tl bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-[8px] font-medium text-gray-500 dark:text-gray-400"
-        style={{ aspectRatio: '2/3' }}
-      >
-        No Cover
-      </div>
-    );
-  }
-
-  return (
-    <img
-      src={coverUrl}
-      alt={title || 'Book cover'}
-      className="w-16 h-24 object-cover rounded-tl shadow-sm"
-      style={{ aspectRatio: '2/3' }}
-      onError={(e) => {
-        const target = e.target as HTMLImageElement;
-        const placeholder = document.createElement('div');
-        placeholder.className = 'w-16 h-24 rounded-tl bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-[8px] font-medium text-gray-500 dark:text-gray-400';
-        placeholder.style.aspectRatio = '2/3';
-        placeholder.textContent = 'No Cover';
-        target.replaceWith(placeholder);
-      }}
-    />
-  );
-};
-
-const formatRelativeTime = (dateString: string): string => {
-  const date = new Date(dateString + (dateString.endsWith('Z') ? '' : 'Z'));
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMin = Math.floor(diffMs / 60000);
-  const diffHr = Math.floor(diffMin / 60);
-  const diffDay = Math.floor(diffHr / 24);
-
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
-  if (diffHr < 24) return `${diffHr}h ago`;
-  if (diffDay < 30) return `${diffDay}d ago`;
-  return date.toLocaleDateString();
 };
 
 const formatHistoryDate = (dateString: string): string => {
@@ -489,7 +443,7 @@ export const RequestsSidebar = ({
         <div className="flex gap-2">
           {/* Book Thumbnail */}
           <div className="flex-shrink-0">
-            <BookThumbnail coverUrl={req.cover_url} title={req.title} />
+            <BookThumbnail src={req.cover_url} title={req.title} requireHttp />
           </div>
 
           {/* Info */}

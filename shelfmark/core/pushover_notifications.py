@@ -30,6 +30,19 @@ def _get_credentials() -> tuple[Optional[str], Optional[str]]:
         return None, None
 
 
+def _post_message(user_key: str, api_token: str, heading: str, message: str) -> None:
+    payload = urllib.parse.urlencode({
+        "token": api_token,
+        "user": user_key,
+        "title": heading,
+        "message": message,
+        "priority": "0",
+    }).encode()
+    req = urllib.request.Request(_PUSHOVER_API_URL, data=payload, method="POST")
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        resp.read()
+
+
 def send_new_request_pushover(
     title: str,
     author: Optional[str] = None,
@@ -40,14 +53,7 @@ def send_new_request_pushover(
 ) -> bool:
     """Send a Pushover notification to the admin about a request (new by default).
 
-    Args:
-        title: Book title.
-        author: Book author (optional).
-        requester: Username of the requesting user (optional).
-        content_type: "ebook" or "audiobook".
-
-    Returns:
-        True if sent successfully, False otherwise. Never raises.
+    Returns True if sent successfully, False otherwise. Never raises.
     """
     try:
         if not _is_enabled():
@@ -66,23 +72,7 @@ def send_new_request_pushover(
             lines.append(f"Requested by {requester}")
         if note:
             lines.append(note)
-        message = "\n".join(lines)
-
-        payload = urllib.parse.urlencode({
-            "token": api_token,
-            "user": user_key,
-            "title": heading,
-            "message": message,
-            "priority": "0",
-        }).encode()
-
-        req = urllib.request.Request(
-            _PUSHOVER_API_URL,
-            data=payload,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            resp.read()
+        _post_message(user_key, api_token, heading, "\n".join(lines))
 
         logger.info(f"Pushover notification sent ({heading}): {title!r}")
         return True
@@ -93,34 +83,16 @@ def send_new_request_pushover(
 
 
 def test_pushover_connection(current_values: dict) -> dict:
-    """Test Pushover connectivity using current form values (including unsaved changes).
-
-    Used as a settings ActionButton callback.
-    """
-    user_key = (current_values.get("PUSHOVER_USER_KEY") or "").strip()
-    api_token = (current_values.get("PUSHOVER_API_TOKEN") or "").strip()
+    """Test Pushover connectivity using current form values (falling back to stored token)."""
+    stored_user, stored_token = _get_credentials()
+    user_key = (current_values.get("PUSHOVER_USER_KEY") or stored_user or "").strip()
+    api_token = (current_values.get("PUSHOVER_API_TOKEN") or stored_token or "").strip()
 
     if not user_key or not api_token:
         return {"success": False, "message": "User Key and API Token are required"}
 
     try:
-        payload = urllib.parse.urlencode({
-            "token": api_token,
-            "user": user_key,
-            "title": "Shelfmark Test",
-            "message": "Pushover is configured correctly.",
-            "priority": "0",
-        }).encode()
-
-        req = urllib.request.Request(
-            _PUSHOVER_API_URL,
-            data=payload,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            resp.read()
-
+        _post_message(user_key, api_token, "Shelfmark Test", "Pushover is configured correctly.")
         return {"success": True, "message": "Test notification sent"}
-
     except Exception as e:
         return {"success": False, "message": f"Pushover test failed: {e}"}
