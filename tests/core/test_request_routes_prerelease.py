@@ -631,7 +631,7 @@ class TestAdminPrereleaseTransitions:
         request_db.update_request_status.return_value = {
             "id": 1,
             "title": "Future Book",
-            "status": "pending",
+            "status": "approved",
             "content_type": "ebook",
             "author": "Future Author",
             "user_id": 1,
@@ -641,13 +641,13 @@ class TestAdminPrereleaseTransitions:
 
         with app.test_client() as client:
             _set_user_session(client, is_admin=True)
-            with patch("shelfmark.core.request_routes._broadcast_request_update") as mock_broadcast, \
+            with patch("shelfmark.core.request_routes._start_approved_request", side_effect=lambda _db, _udb, _id, upd, *a, **k: upd) as mock_start, \
                  patch("shelfmark.core.request_routes._send_group_status_notifications") as mock_notify:
                 resp = client.post("/api/requests/1/activate")
 
         assert resp.status_code == 200
         data = json.loads(resp.data)
-        assert data["status"] == "pending"
+        assert data["status"] == "approved"
         assert data["expected_release_date"] is None
         assert data["is_released"] is True
         request_db.update_request_metadata.assert_called_once_with(
@@ -655,8 +655,8 @@ class TestAdminPrereleaseTransitions:
             is_released=True,
             clear_expected_release_date=True,
         )
-        request_db.update_request_status.assert_called_once_with(1, "pending", approved_by=1)
-        mock_broadcast.assert_called_once()
+        request_db.update_request_status.assert_called_once_with(1, "approved", approved_by=1)
+        mock_start.assert_called_once()
         mock_notify.assert_called_once()
 
     def test_list_requests_exposes_completed_at_for_history(self, app):
@@ -946,7 +946,7 @@ class TestAdminPrereleaseTransitions:
             "id": 1,
             "canonical_request_id": None,
             "user_id": 1,
-            "status": "pending",
+            "status": "approved",
             "is_released": True,
             "expected_release_date": None,
         }
@@ -955,10 +955,10 @@ class TestAdminPrereleaseTransitions:
 
         with app.test_client() as client:
             _set_user_session(client, is_admin=True)
-            with patch("shelfmark.core.request_routes._broadcast_request_update"), \
+            with patch("shelfmark.core.request_routes._start_approved_request", side_effect=lambda _db, _udb, _id, upd, *a, **k: upd), \
                  patch("shelfmark.core.request_routes._send_group_status_notifications"):
                 response = client.post("/api/requests/2/activate")
 
         assert response.status_code == 200
         assert response.get_json()["id"] == canonical["id"]
-        request_db.update_request_status.assert_called_once_with(2, "pending", approved_by=1)
+        request_db.update_request_status.assert_called_once_with(2, "approved", approved_by=1)

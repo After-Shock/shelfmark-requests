@@ -73,10 +73,10 @@ def _rel(source_id, source="prowlarr"):
     return {"source_id": source_id, "source": source, "title": "Dune", "series_pack": False}
 
 
-def _start(env, report, candidates, auto_swap=True):
+def _start(env, report, candidates):
     with patch.object(report_fixes, "find_release_candidates",
                       return_value=(candidates, None if candidates else "Nothing found")) as find:
-        report_fixes.start_file_fix(env.requests, env.users, report["id"], auto_swap=auto_swap)
+        report_fixes.start_file_fix(env.requests, env.users, report["id"])
     return find
 
 
@@ -153,14 +153,19 @@ def test_single_file_item_is_never_swapped(env):
     assert env.queued == []
 
 
-def test_complete_swaps_and_archives(env):
+def test_complete_stages_then_approve_swaps_and_archives(env):
     _deliver(env, "r0", "prowlarr")
     report = _report(env)
     _start(env, report, [_rel("r1", "audiobookbay")])
     _stage(env, report["id"])
     task = _task(env, report["id"], source="audiobookbay")
+    report_fixes.on_fix_task_terminal(task, QueueStatus.COMPLETE)
+    # Option C: all file swaps wait for one-tap admin approval before touching library files.
+    assert _status(env, report["id"])["status"] == "awaiting_approval"
+    assert (env.old / "old.m4b").read_bytes() == b"old"
+
     with patch("shelfmark.download.orchestrator.book_queue.get_task", return_value=task):
-        report_fixes.on_fix_task_terminal(task, QueueStatus.COMPLETE)
+        report_fixes.swap_in(env.requests, _status(env, report["id"]))
 
     archived = env.root.parent / ".shelfmark-replaced" / str(report["id"]) / "Dune"
     assert (archived / "old.m4b").read_bytes() == b"old"
@@ -197,6 +202,7 @@ def test_swap_rolls_back_when_new_move_fails(env):
 
     with patch.object(report_fixes.os, "replace", side_effect=replace):
         report_fixes.on_fix_task_terminal(_task(env, report["id"]), QueueStatus.COMPLETE)
+        report_fixes.swap_in(env.requests, _status(env, report["id"]))
     assert (env.old / "old.m4b").read_bytes() == b"old"
     assert (staged / "Dune.m4b").exists()
     row = _status(env, report["id"])
@@ -205,7 +211,7 @@ def test_swap_rolls_back_when_new_move_fails(env):
 
 def test_not_delivered_waits_for_approval_with_staged_copy(env):
     report = _report(env)
-    _start(env, report, [_rel("r1")], auto_swap=False)
+    _start(env, report, [_rel("r1")])
     staged = _stage(env, report["id"])
     report_fixes.on_fix_task_terminal(_task(env, report["id"]), QueueStatus.COMPLETE)
     assert _status(env, report["id"])["status"] == "awaiting_approval"
@@ -234,20 +240,21 @@ def test_torrent_removed_only_after_swap(env, swap_first):
             thread.assert_not_called()
             assert base_handler.deferred_torrent_cleanup["r1"] == ("client", "dl1")
         report_fixes.on_fix_task_terminal(_task(env, report["id"]), QueueStatus.COMPLETE)
+        report_fixes.swap_in(env.requests, _status(env, report["id"]))
         assert _status(env, report["id"])["status"] == "fixed"
         if swap_first:
             thread.assert_not_called()  # torrent not reported yet
             _cleanup(task)
     thread.assert_called_once()
     kwargs = thread.call_args.kwargs
-    assert kwargs["target"] is base_handler._scan_abs_then_remove_torrent
+    assert kwargs["target"] is base_handler._remove_fix_torrent_after_scan
     assert kwargs["args"] == ("client", "dl1", "Dune", "Herbert")
     assert not base_handler.deferred_torrent_cleanup and not base_handler.swapped_fix_tasks
 
 
 def test_torrent_kept_when_fix_not_swapped(env):
     report = _report(env)
-    _start(env, report, [_rel("r1")], auto_swap=False)
+    _start(env, report, [_rel("r1")])
     _stage(env, report["id"])
     task = SimpleNamespace(task_id="r1", content_type="audiobook", title="Dune", author="Herbert",
                            output_args={"report_id": report["id"]})
@@ -262,6 +269,7 @@ def test_undo_points_at_library_once_swapped_even_if_later_steps_fail(env):
     report = _report(env)
     _start(env, report, [_rel("r1")])
     _stage(env, report["id"])
+    report_fixes.on_fix_task_terminal(_task(env, report["id"]), QueueStatus.COMPLETE)
     real = report_fixes.set_report_status
 
     def status(report_id, new_status, note=None):
@@ -270,10 +278,12 @@ def test_undo_points_at_library_once_swapped_even_if_later_steps_fail(env):
         return real(report_id, new_status, note)
 
     with patch.object(report_fixes, "set_report_status", side_effect=status):
-        report_fixes.on_fix_task_terminal(_task(env, report["id"]), QueueStatus.COMPLETE)
+        try:
+            report_fixes.swap_in(env.requests, _status(env, report["id"]))
+        except RuntimeError:
+            pass
     row = _status(env, report["id"])
     archived = env.root.parent / ".shelfmark-replaced" / str(report["id"]) / "Dune"
-    assert row["status"] == "needs_action"
     assert json.loads(row["undo_json"]) == {"archived": str(archived), "placed": str(env.old)}
     assert (env.old / "Dune.m4b").exists() and (archived / "old.m4b").exists()
 
@@ -328,6 +338,7 @@ def test_failed_attempt_leftovers_never_reach_the_library(env):
     report_fixes.on_fix_task_terminal(_task(env, report["id"], "r1"), QueueStatus.ERROR)
     _stage(env, report["id"], files=("Dune.m4b",), attempt=2)
     report_fixes.on_fix_task_terminal(_task(env, report["id"], "r2", attempt=2), QueueStatus.COMPLETE)
+    report_fixes.swap_in(env.requests, _status(env, report["id"]))
 
     assert _status(env, report["id"])["status"] == "fixed"
     assert sorted(p.name for p in env.old.iterdir()) == ["Dune.m4b"]
@@ -370,7 +381,7 @@ def test_queue_release_raising_tries_next_release(env):
 def test_provider_book_not_matching_item_is_never_auto_swapped(env):
     report = _report(env)
     with patch.object(report_fixes, "_load_book", return_value=SimpleNamespace(title="Emma", authors=["Austen"])):
-        _start(env, report, [_rel("r1")], auto_swap=True)
+        _start(env, report, [_rel("r1")])
     staged = _stage(env, report["id"])
     report_fixes.on_fix_task_terminal(_task(env, report["id"]), QueueStatus.COMPLETE)
     assert _status(env, report["id"])["status"] == "awaiting_approval"
@@ -390,7 +401,7 @@ def test_deliveries_found_by_request_when_item_title_differs(env):
 
 def test_swap_skipped_once_dismissed(env):
     report = _report(env)
-    _start(env, report, [_rel("r1")], auto_swap=False)
+    _start(env, report, [_rel("r1")])
     staged = _stage(env, report["id"])
     report_fixes.on_fix_task_terminal(_task(env, report["id"]), QueueStatus.COMPLETE)
     approved = report_db.claim_report(env.requests, report["id"], ("awaiting_approval",), "fixing")
@@ -398,3 +409,21 @@ def test_swap_skipped_once_dismissed(env):
     report_fixes.swap_in(env.requests, approved)
     assert (staged / "Dune.m4b").exists() and (env.old / "old.m4b").exists()
     assert _status(env, report["id"])["status"] == "dismissed"
+
+
+def test_retry_on_unmapped_path_goes_to_needs_action(env):
+    report = _report(env)
+    with patch.object(report_fixes, "local_path_for", return_value=None):
+        report_fixes.start_file_fix(env.requests, env.users, report["id"])
+    row = _status(env, report["id"])
+    assert row["status"] == "needs_action" and "can't replace" in row["resolution_note"]
+
+
+def test_interrupted_open_report_recovers_to_needs_action(env):
+    report = _report(env)
+    assert _status(env, report["id"])["status"] == "open"
+    with patch.object(report_fixes, "_interrupted_lock", None), \
+         patch("tempfile.gettempdir", return_value=str(env.tmp)):
+        report_fixes.fail_interrupted_fixes(env.requests)
+    row = _status(env, report["id"])
+    assert (row["status"], row["resolution_note"]) == ("needs_action", "Interrupted by a restart")

@@ -243,10 +243,11 @@ def test_fulfilling_linked_request_notifies_discord_once_with_canonical(app):
 def test_activate_updates_linked_prerelease_member(app):
     canonical, linked = _group(app, status="prerelease_requested")
 
-    response = _admin_post(app, f"/api/requests/{canonical['id']}/activate")
+    with patch("shelfmark.core.request_routes._start_approved_request", side_effect=lambda _db, _udb, _id, upd, *a, **k: upd):
+        response = _admin_post(app, f"/api/requests/{canonical['id']}/activate")
 
     assert response.status_code == 200
-    assert {app.request_db.get_request(row["id"])["status"] for row in (canonical, linked)} == {"pending"}
+    assert {app.request_db.get_request(row["id"])["status"] for row in (canonical, linked)} == {"approved"}
 
 
 def test_move_to_prerelease_updates_the_entire_request_group(app):

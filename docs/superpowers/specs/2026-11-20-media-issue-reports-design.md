@@ -16,8 +16,10 @@ something Shelfmark did not add.**
 
 - Report from two places: a finished request in History, and a search result that is already in the library.
 - Auto-fix by problem type (table below). Track the report state so the user sees it move.
-- Items Shelfmark delivered: fix fully automatically. Items it did not deliver: prepare the fix, admin
-  approves with one tap (option C).
+- **All file swaps use one-tap approval (option C):** Shelfmark downloads and stages the replacement into
+  `.shelfmark-staging/<id>/` and moves the report to `awaiting_approval` (+ Pushover) so the admin approves
+  before any library folder is replaced on disk. Metadata-only fixes (cover/details via ABS API) remain
+  automatic for Shelfmark-delivered items and `awaiting_approval` for items not delivered by Shelfmark.
 - Weekly report limit: **6 per non-admin user**, separate from the 6 request slots, same Monday
   00:00 America/New_York week. Admins unlimited.
 - One open report per item (any user). A second user reporting the same open item joins it, free.
@@ -41,10 +43,11 @@ something Shelfmark did not add.**
 
 - Audiobooks: Shelfmark writes directly to `/UnRaid/audiobooks` (rw) and has an ABS token
   (`audiobookshelf.py`, `scan_libraries`). Matching via the ABS in-memory cache (`find_match`).
-- Ebooks: Shelfmark writes to the import folder `/books` (= `/media/bank/ebookimport`); the running
-  Calibre GUI (`calibre` container, linuxserver/calibre) auto-adds into `/media/NASmedia2/ebooks`.
-  Shelfmark mounts that library **read-only** (`calibre_library.py`). Calibre's content server
-  already runs (port 8081, `autolaunch_server`, `local_write True`).
+- Ebooks: Shelfmark writes to the import folder `/books` (= `/media/bank/ebookimport`); the
+  `scripts/calibre_autoimport.py` cron job (configured in `Sullyflix-com`) imports from that folder
+  into `/media/NASmedia2/ebooks` via `calibredb add`.
+  Shelfmark mounts that library **read-only** (`calibre_library.py`). Phase 2 ebook auto-swaps via
+  the Calibre content server are deferred until ebook report volume justifies the complexity.
 - Requests do not record what was delivered. Retry exclusion (`_failed_release_ids`,
   `_release_retries` in `request_routes.py`) is in memory only and gone after a request finishes.
 - Requests have a `download_task_id`; the task (`DownloadTask`) knows `source`, `task_id`

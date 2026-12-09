@@ -293,7 +293,7 @@ def test_audiobook_already_in_abs_is_not_downloaded():
     owned = {"title": "Riley Thorn and the Dead Guy Next Door"}
     queued, statuses, alerts = _run_auto_download(book, [solo], owned=owned)
     assert queued == []
-    assert statuses[-1] == ("fulfilled", {"admin_note": "Already in Audiobookshelf as 'Riley Thorn and the Dead Guy Next Door'"})
+    assert statuses[-1] == ("fulfilled", {"admin_note": "Already in Audiobookshelf as 'Riley Thorn and the Dead Guy Next Door'", "notify_discord": False})
     assert [a[0] for a in alerts] == ["already_exists"]
 
     # Asking for another version (graphic/dramatized) still downloads.

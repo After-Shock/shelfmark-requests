@@ -137,7 +137,7 @@ def test_mapped_abs_path_starts_file_fix(env):
     with patch("shelfmark.core.report_fixes.abs_client.get_item", return_value={"path": "/a/b"}), \
          patch("shelfmark.core.report_fixes.local_path_for", return_value="/l/b"):
         rep, push, sff, _ = _triage(env)
-    assert sff.call_args.kwargs["auto_swap"] is True and rep["status"] == "open"
+    assert sff.call_count == 1 and rep["status"] == "open"
 
 
 def test_second_auto_attempt_goes_to_admin(env):
@@ -169,7 +169,7 @@ def test_item_id_binds_title_and_author_server_side(env):
          patch("shelfmark.core.report_fixes._send_pushover"), \
          patch("shelfmark.core.report_fixes.start_file_fix") as sff:
         report_fixes.triage(requests, env[2], rep["id"])
-    assert sff.call_args.kwargs["auto_swap"] is False
+    assert sff.call_count == 1
 
 
 def test_unknown_item_id_is_400(env):
@@ -251,4 +251,4 @@ def test_triage_counts_request_deliveries_as_delivered(env):
     with patch("shelfmark.core.report_fixes.abs_client.get_item", return_value={"path": "/a/b"}), \
          patch("shelfmark.core.report_fixes.local_path_for", return_value="/l/b"):
         rep, _, sff, _ = _triage(env, request_id=req_id)
-    assert sff.call_args.kwargs["auto_swap"] is True
+    assert sff.call_count == 1

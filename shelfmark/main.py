@@ -867,13 +867,19 @@ def _sync_request_db_on_terminal(task_id: str, status: QueueStatus) -> bool:
                 logger.info("Request #%s was denied; ignoring download %s ending", req_id, task_id)
                 continue
             if status == QueueStatus.COMPLETE:
-                request_db.update_request_status(req_id, status="fulfilled", admin_note="")  # drop stale failure notes
+                updated = request_db.update_request_status(req_id, status="fulfilled", admin_note="")  # drop stale failure notes
                 request_routes.forget_release_retries(req_id)
                 logger.info("Request #%s marked fulfilled after download %s completed", req_id, task_id)
                 _record_delivery(req_id, task_id)
+                request_routes._broadcast_request_update(updated)
+                if user_db is not None:
+                    try:
+                        request_routes._send_group_status_notifications(request_db, user_db, req_id, "fulfilled")
+                    except Exception as _notify_exc:
+                        logger.warning("Group notification failed for request #%s: %s", req_id, _notify_exc)
                 try:
                     from shelfmark.core.discord_notifications import send_discord_book_available
-                    fulfilled_req = request_db.get_request(req_id)
+                    fulfilled_req = updated if isinstance(updated, dict) else request_db.get_request(req_id)
                     if fulfilled_req:
                         send_discord_book_available(
                             title=fulfilled_req.get("title", "Unknown"),
@@ -890,9 +896,15 @@ def _sync_request_db_on_terminal(task_id: str, status: QueueStatus) -> bool:
                     )
                     retried = True
                     continue
-                request_db.update_request_status(req_id, status="failed")
+                updated = request_db.update_request_status(req_id, status="failed")
+                request_routes.forget_release_retries(req_id)
                 logger.info("Request #%s marked failed after download %s errored", req_id, task_id)
+                request_routes._broadcast_request_update(updated)
                 if user_db is not None:
+                    try:
+                        request_routes._send_group_status_notifications(request_db, user_db, req_id, "failed")
+                    except Exception as _notify_exc:
+                        logger.warning("Group notification failed for request #%s: %s", req_id, _notify_exc)
                     request_routes._notify_needs_action(request_db, user_db, req_id)
             elif status == QueueStatus.CANCELLED:
                 # Without this the request stays "downloading" forever.
@@ -906,9 +918,15 @@ def _sync_request_db_on_terminal(task_id: str, status: QueueStatus) -> bool:
                     "Download stalled and no other releases were left to try."
                     if stalled else "Download was cancelled. Retry to search again."
                 )
-                request_db.update_request_status(req_id, status="failed", admin_note=note)
+                updated = request_db.update_request_status(req_id, status="failed", admin_note=note)
+                request_routes.forget_release_retries(req_id)
                 logger.info("Request #%s marked failed after download %s was cancelled", req_id, task_id)
+                request_routes._broadcast_request_update(updated)
                 if user_db is not None:
+                    try:
+                        request_routes._send_group_status_notifications(request_db, user_db, req_id, "failed")
+                    except Exception as _notify_exc:
+                        logger.warning("Group notification failed for request #%s: %s", req_id, _notify_exc)
                     request_routes._notify_needs_action(request_db, user_db, req_id)
     except Exception as exc:
         logger.warning("Failed to sync request_db for task %s: %s", task_id, exc)

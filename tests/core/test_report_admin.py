@@ -137,7 +137,7 @@ def test_retry_only_needs_action_file_reports(env):
     c = _client(app, 3, True)
     with patch.object(report_fixes, "start_file_fix") as fix:
         assert c.post(f"/api/admin/reports/{r['id']}/retry").status_code == 202
-    fix.assert_called_once_with(requests, env[2], r["id"], auto_swap=True)
+    fix.assert_called_once_with(requests, env[2], r["id"])
     cover = _report(requests, status="needs_action", problem_type="wrong_cover", title="Other")
     assert c.post(f"/api/admin/reports/{cover['id']}/retry").status_code == 409
 

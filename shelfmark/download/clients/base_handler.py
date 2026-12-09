@@ -118,19 +118,43 @@ def _scan_abs_then_remove_torrent(
 
 # Fix downloads (task.output_args["report_id"]) keep their torrent until report_fixes has
 # swapped the staged copy into the library. Either side can come first: the terminal hook
-# (and so the swap) can fire inside post-processing, before post_process_cleanup runs.
+# can fire before or after post_process_cleanup runs.
 _fix_cleanup_lock = threading.Lock()
 deferred_torrent_cleanup: dict[str, tuple[DownloadClient, str]] = {}  # task_id -> (client, download_id)
-# ponytail: a swapped usenet fix never claims its marker; a few bytes per fix until restart.
 swapped_fix_tasks: dict[str, tuple[str, Optional[str]]] = {}  # task_id -> (title, author)
+_MAX_SWAPPED_FIX_MARKERS = 500
+
+
+def _remove_fix_torrent_after_scan(
+    client: DownloadClient,
+    download_id: str,
+    title: str,
+    author: Optional[str] = None,
+) -> None:
+    """Trigger an ABS library scan and remove a fix torrent once its replacement is swapped in.
+
+    Unlike normal downloads, fix swaps replace an item that ALREADY exists in ABS, so polling
+    abs_client.find_match() would false-positive on the old entry. Trigger a scan so ABS picks
+    up the replaced files, then remove the torrent from the client.
+    """
+    if abs_client.is_configured():
+        try:
+            abs_client.scan_libraries()
+        except Exception as e:
+            logger.warning(f"ABS scan before removing fix torrent {download_id} failed: {e}")
+    try:
+        client.remove(download_id, delete_files=True)
+        logger.info(f"Swapped fix for '{title}'; removed torrent {download_id} from {client.name}")
+    except Exception as e:
+        logger.warning(f"Swapped fix for '{title}' but removing torrent {download_id} failed: {e}")
 
 
 def _start_torrent_cleanup(client: DownloadClient, download_id: str, title: str, author: Optional[str]) -> None:
     threading.Thread(
-        target=_scan_abs_then_remove_torrent,
+        target=_remove_fix_torrent_after_scan,
         args=(client, download_id, title, author),
         daemon=True,
-        name=f"abs-scan-{download_id}",
+        name=f"abs-fix-cleanup-{download_id}",
     ).start()
 
 
@@ -139,6 +163,8 @@ def release_fix_torrent(task_id: str, title: str, author: Optional[str]) -> None
     with _fix_cleanup_lock:
         ref = deferred_torrent_cleanup.pop(task_id, None)
         if ref is None:
+            if len(swapped_fix_tasks) >= _MAX_SWAPPED_FIX_MARKERS:
+                swapped_fix_tasks.pop(next(iter(swapped_fix_tasks)))
             swapped_fix_tasks[task_id] = (title, author)
             return
     _start_torrent_cleanup(*ref, title, author)

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSocket } from '../contexts/SocketContext';
 import { MediaReport } from '../types';
 import { adminReportAction, getAdminReports, getMyReports, ReportAction } from '../services/api';
 
@@ -14,6 +15,7 @@ interface UseReportsOptions {
 const REFETCH_AFTER_ACTION_MS = 2000;
 
 export const useReports = ({ enabled, isAdmin, isOpen, onChanged }: UseReportsOptions) => {
+  const { socket } = useSocket();
   const [reports, setReports] = useState<MediaReport[]>([]);
   const [adminReports, setAdminReports] = useState<MediaReport[]>([]);
   const timers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
@@ -31,6 +33,18 @@ export const useReports = ({ enabled, isAdmin, isOpen, onChanged }: UseReportsOp
   useEffect(() => {
     if (isOpen) refresh();
   }, [isOpen, refresh]);
+
+  useEffect(() => {
+    if (!enabled || !socket) return;
+    const handleReportUpdate = () => {
+      refresh();
+      onChanged?.();
+    };
+    socket.on('report_update', handleReportUpdate);
+    return () => {
+      socket.off('report_update', handleReportUpdate);
+    };
+  }, [enabled, socket, refresh, onChanged]);
 
   useEffect(() => {
     const pending = timers.current;

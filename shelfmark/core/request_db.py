@@ -561,6 +561,7 @@ class RequestDB:
         admin_note: Optional[str] = None,
         approved_by: Optional[int] = None,
         download_task_id: Optional[str] = None,
+        series_pack_offer: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Insert and return a request using an existing transaction."""
         cursor = conn.execute(
@@ -568,14 +569,16 @@ class RequestDB:
                (user_id, title, content_type, author, year, cover_url, description,
                 isbn_10, isbn_13, provider, provider_id, series_name, series_position,
                 prefer_alternate_version, is_manual_request, is_released, expected_release_date,
-                canonical_request_id, status, admin_note, approved_by, download_task_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                canonical_request_id, status, admin_note, approved_by, download_task_id,
+                series_pack_offer)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (user_id, title, content_type, author, year, _sanitize_url(cover_url), description,
              isbn_10, isbn_13, provider, provider_id, series_name, series_position,
              1 if prefer_alternate_version else 0,
              1 if is_manual_request else 0,
              None if is_released is None else (1 if is_released else 0), expected_release_date,
-             canonical_request_id, status, admin_note, approved_by, download_task_id),
+             canonical_request_id, status, admin_note, approved_by, download_task_id,
+             series_pack_offer),
         )
         return self._get_request(conn, cursor.lastrowid)
 
@@ -739,6 +742,7 @@ class RequestDB:
                             canonical_request_id=canonical["id"], status=canonical["status"],
                             admin_note=canonical["admin_note"], approved_by=canonical["approved_by"],
                             download_task_id=canonical["download_task_id"],
+                            series_pack_offer=canonical.get("series_pack_offer"),
                         )
                         outcome = "joined"
                 conn.commit()
@@ -1134,7 +1138,7 @@ class RequestDB:
                             "series_name", "series_position", "admin_note", "approved_by",
                             "download_task_id", "prefer_alternate_version", "completed_at",
                             "is_manual_request", "is_released", "expected_release_date",
-                            "hidden_from_admin",
+                            "hidden_from_admin", "series_pack_offer",
                         )
                         sets = [f"{field} = ?" for field in promotion_fields]
                         sets.extend(["canonical_request_id = NULL", "updated_at = CURRENT_TIMESTAMP"])

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from shelfmark.core import report_db
-from shelfmark.core.audiobookshelf import abs_client, item_matches, local_path_for, local_root_for
+from shelfmark.core.audiobookshelf import abs_client, local_path_for, local_root_for
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.models import QueueStatus
 from shelfmark.core.request_routes import _send_pushover, find_release_candidates
@@ -23,10 +23,22 @@ _PUSH_HEADINGS = {
     "awaiting_approval": "Report Fix Ready to Approve",
 }
 _METADATA_TYPES = ("wrong_cover", "wrong_details")
-# report_id -> {"candidates": untried release dicts, "auto_swap": bool}. In memory only:
+# report_id -> {"candidates": untried release dicts, "staging": str}. In memory only:
 # a restart loses it, and fail_interrupted_fixes hands those reports to the admin.
 _fixes: dict[int, dict] = {}
 _fixes_lock = threading.Lock()
+_report_locks: dict[int, threading.Lock] = {}
+_report_locks_guard = threading.Lock()
+
+
+def _report_lock(report_id: int) -> threading.Lock:
+    """Return a per-report mutex serializing swap, undo, and dismiss operations."""
+    with _report_locks_guard:
+        lock = _report_locks.get(report_id)
+        if lock is None:
+            lock = threading.Lock()
+            _report_locks[report_id] = lock
+        return lock
 
 
 def init(request_db, user_db) -> None:
@@ -38,12 +50,28 @@ _METADATA_KEYS = ("title", "subtitle", "description", "genres", "publishedYear",
                   "isbn", "asin", "language", "narrators")
 
 
+def _broadcast_report_update(report: dict) -> None:
+    try:
+        from shelfmark.api.websocket import ws_manager
+
+        if ws_manager and ws_manager.is_enabled():
+            ws_manager.broadcast_report_update({"id": report["id"], "status": report["status"]})
+    except Exception:
+        pass
+
+
 def set_report_status(report_id: int, status: str, note: Optional[str] = None, push: bool = True) -> dict:
     """Move a report to `status`; the single place that decides when the admin gets a push.
 
     push=False when the admin caused the change themselves.
+    A dismissed report cannot be resurrected by a background worker.
     """
+    if status != "dismissed":
+        current = report_db.get_report(_request_db, report_id)
+        if current and current["status"] == "dismissed":
+            return current
     report = report_db.update_report(_request_db, report_id, status=status, resolution_note=note)
+    _broadcast_report_update(report)
     heading = _PUSH_HEADINGS.get(status) if push else None
     if heading:
         problem = report["problem_type"].replace("_", " ")
@@ -66,13 +94,6 @@ def _deliveries(request_db, report: dict) -> list[dict]:
     return sorted(rows.values(), key=lambda d: (d["delivered_at"] or "", d["id"]), reverse=True)
 
 
-def _book_matches_item(book, item: dict) -> bool:
-    meta = (item.get("media") or {}).get("metadata") or {}
-    entry = {"title": meta.get("title") or "", "author": meta.get("authorName") or "",
-             "series": meta.get("seriesName") or ""}
-    return any(item_matches(book.title or "", a, entry) for a in (getattr(book, "authors", None) or [""]))
-
-
 def _load_book(provider: str, provider_id: str):
     from shelfmark.metadata_providers import get_provider, get_provider_kwargs, is_provider_registered
 
@@ -83,7 +104,10 @@ def _load_book(provider: str, provider_id: str):
 
 def _fix_dirs(item_path: str, report_id: int) -> tuple[Path, Path]:
     """(staging, archive) beside the library folder, on the same filesystem, outside every ABS root."""
-    parent = local_root_for(item_path).parent
+    root = local_root_for(item_path)
+    if root is None:
+        raise ValueError(f"Audiobookshelf path is not mapped in ABS_PATH_MAPPINGS: {item_path}")
+    parent = root.parent
     return parent / ".shelfmark-staging" / str(report_id), parent / ".shelfmark-replaced" / str(report_id)
 
 
@@ -96,8 +120,8 @@ def _audio_dir(staging: Path) -> Optional[Path]:
     return Path(os.path.commonpath(parents)) if parents else None
 
 
-def start_file_fix(request_db, user_db, report_id: int, auto_swap: bool) -> None:
-    """Re-download the reported audiobook into staging; on_fix_task_terminal takes it from there."""
+def start_file_fix(request_db, user_db, report_id: int) -> None:
+    """Re-download the reported audiobook into staging; admin approves before swapping in."""
     report = report_db.get_report(request_db, report_id)
     item = abs_client.get_item(report["library_item_id"])
     if not item:
@@ -105,6 +129,9 @@ def start_file_fix(request_db, user_db, report_id: int, auto_swap: bool) -> None
         return
     if item.get("isFile"):
         set_report_status(report_id, "needs_action", "Single-file audiobook; replace it by hand")
+        return
+    if local_path_for(item.get("path") or "") is None:
+        set_report_status(report_id, "needs_action", "Shelfmark can't replace files in this library")
         return
     provider, provider_id = report["provider"], report["provider_id"]
     if not (provider and provider_id) and report["request_id"]:
@@ -115,9 +142,6 @@ def start_file_fix(request_db, user_db, report_id: int, auto_swap: bool) -> None
         set_report_status(report_id, "needs_action", "No book details to search with")
         return
 
-    if auto_swap and not _book_matches_item(book, item):
-        logger.info("Report #%s: provider book doesn't match the library item; waiting for approval", report_id)
-        auto_swap = False
     deliveries = _deliveries(request_db, report)
     excluded = {d["release_id"] for d in deliveries if d["release_id"]}
     candidates, note = find_release_candidates(book, "audiobook", excluded, f"Report #{report_id}")
@@ -126,7 +150,7 @@ def start_file_fix(request_db, user_db, report_id: int, auto_swap: bool) -> None
         candidates.sort(key=lambda c: c.get("source") == deliveries[0]["source"])
     staging, _ = _fix_dirs(item["path"], report_id)
     with _fixes_lock:
-        _fixes[report_id] = {"candidates": candidates, "auto_swap": auto_swap, "staging": str(staging)}
+        _fixes[report_id] = {"candidates": candidates, "staging": str(staging)}
     if not _queue_next(report_id):
         set_report_status(report_id, "needs_action", note or "No release could be queued")
 
@@ -190,17 +214,14 @@ def on_fix_task_terminal(task, status) -> None:
         if status != QueueStatus.COMPLETE:
             return
         with _fixes_lock:
-            auto_swap = (_fixes.pop(report_id, None) or {}).get("auto_swap", False)
+            _fixes.pop(report_id, None)
         staged = task.output_args["destination"]
         if _audio_dir(Path(staged)) is None:
             set_report_status(report_id, "needs_action", "The downloaded copy has no audio files")
             return
-        # Remember which attempt holds the good copy, for swap_in now or after approval.
-        report = report_db.update_report(_request_db, report_id, undo_json=json.dumps({"staged": staged}))
-        if auto_swap:
-            swap_in(_request_db, report)
-        else:
-            set_report_status(report_id, "awaiting_approval")
+        # Always wait for one-tap admin approval before modifying library files on disk.
+        report_db.update_report(_request_db, report_id, undo_json=json.dumps({"staged": staged}))
+        set_report_status(report_id, "awaiting_approval")
     except Exception as e:
         logger.exception("Report #%s: handling download %s failed", report_id, task.task_id)
         set_report_status(report_id, "needs_action", f"Automatic fix failed: {str(e)[:100]}")
@@ -211,6 +232,12 @@ def swap_in(request_db, report: dict) -> None:
 
     The staged copy is the completed attempt's folder recorded in undo_json["staged"].
     """
+    report_id = report["id"]
+    with _report_lock(report_id):
+        _swap_in_locked(request_db, report)
+
+
+def _swap_in_locked(request_db, report: dict) -> None:
     report_id = report["id"]
     item = abs_client.get_item(report["library_item_id"])
     if not item:
@@ -293,7 +320,7 @@ def fail_interrupted_fixes(request_db) -> None:
         lock.close()
         return
     _interrupted_lock = lock
-    for report in report_db.list_reports(request_db, statuses=["fixing"]):
+    for report in report_db.list_reports(request_db, statuses=["open", "fixing"]):
         set_report_status(report["id"], "needs_action", "Interrupted by a restart")
 
 
@@ -345,7 +372,13 @@ def _fix_metadata(request_db, report_id: int) -> None:
         if new_cover and not (req and new_cover == seen):
             abs_client.set_cover_url(item["id"], new_cover)
         else:
-            abs_client.match_item(item["id"], report["title"], report["author"], override_details=False)
+            updated = abs_client.match_item(
+                item["id"], report["title"], report["author"],
+                override_details=False, override_cover=True,
+            )
+            if updated is False:
+                set_report_status(report_id, "needs_action", "Audiobookshelf found no matching cover")
+                return
         set_report_status(report_id, "fixed", "Cover updated")
     else:
         # The item's own title/author are the wrong ones; match on what was asked for.
@@ -356,7 +389,13 @@ def _fix_metadata(request_db, report_id: int) -> None:
             title, author = book.title, book_authors[0] if book_authors else ""
         else:
             title, author = report["title"], report["author"]
-        abs_client.match_item(item["id"], title, author)
+        updated = abs_client.match_item(
+            item["id"], title, author,
+            override_details=True, override_cover=False,
+        )
+        if updated is False:
+            set_report_status(report_id, "needs_action", "Audiobookshelf found no matching book")
+            return
         set_report_status(report_id, "fixed", "Details updated")
 
 
@@ -371,6 +410,11 @@ def undo(request_db, report_id: int) -> None:
 
 
 def _undo(request_db, report_id: int) -> str:
+    with _report_lock(report_id):
+        return _undo_locked(request_db, report_id)
+
+
+def _undo_locked(request_db, report_id: int) -> str:
     report = report_db.get_report(request_db, report_id)
     data = json.loads(report.get("undo_json") or "{}")
     if data.get("undone"):
@@ -448,5 +492,4 @@ def _triage(request_db, user_db, report_id: int) -> None:
         if not item or local_path_for(item.get("path") or "") is None:
             set_report_status(report_id, "needs_action", "Shelfmark can't replace files in this library")
         else:
-            start_file_fix(request_db, user_db, report_id,
-                           auto_swap=bool(_deliveries(request_db, report)))
+            start_file_fix(request_db, user_db, report_id)

@@ -46,31 +46,41 @@ def approve_worker(request_db, report: dict) -> None:
 
 def retry_worker(request_db, user_db, report_id: int) -> None:
     try:
-        report_fixes.start_file_fix(request_db, user_db, report_id, auto_swap=True)
+        report_fixes.start_file_fix(request_db, user_db, report_id)
     except Exception as e:
         logger.exception("Report #%s: retry failed", report_id)
         report_fixes.set_report_status(report_id, "needs_action", f"Automatic fix failed: {str(e)[:100]}")
 
 
 def dismiss_worker(request_db, report: dict, note: str) -> None:
-    """Park any staged copy in the archive (never deleted), then close the report."""
+    """Cancel any active fix download, park any staged copy in the archive, then close the report."""
+    report_id = report["id"]
     with report_fixes._fixes_lock:
-        report_fixes._fixes.pop(report["id"], None)  # a running fix queues nothing more
-    try:
-        staged = Path(json.loads(report.get("undo_json") or "{}").get("staged") or "")
-        if staged.is_absolute() and staged.is_dir():
-            item = abs_client.get_item(report["library_item_id"]) if report["library_item_id"] else None
-            if item:
-                _, archive = report_fixes._fix_dirs(item["path"], report["id"])
-            else:  # the item is gone; staging sits beside .shelfmark-replaced under the same parent
-                archive = staged.parent.parent.parent / ".shelfmark-replaced" / str(report["id"])
-            archive.mkdir(parents=True, exist_ok=True)
-            target = archive / "dismissed-staging"
-            if not target.exists():
-                os.replace(staged, target)
-    except Exception:
-        logger.exception("Report #%s: could not archive staging on dismiss", report["id"])
-    report_fixes.set_report_status(report["id"], "dismissed", note)
+        report_fixes._fixes.pop(report_id, None)  # a running fix queues nothing more
+    with report_fixes._report_lock(report_id):
+        task_id = report.get("task_id")
+        if task_id:
+            try:
+                from shelfmark.download import orchestrator as backend
+
+                backend.cancel_download(task_id)
+            except Exception:
+                logger.debug("Report #%s: could not cancel active download %s on dismiss", report_id, task_id)
+        try:
+            staged = Path(json.loads(report.get("undo_json") or "{}").get("staged") or "")
+            if staged.is_absolute() and staged.is_dir():
+                item = abs_client.get_item(report["library_item_id"]) if report["library_item_id"] else None
+                if item and report_fixes.local_root_for(item.get("path") or "") is not None:
+                    _, archive = report_fixes._fix_dirs(item["path"], report_id)
+                else:  # the item is gone or unmapped; staging sits beside .shelfmark-replaced under the same parent
+                    archive = staged.parent.parent.parent / ".shelfmark-replaced" / str(report_id)
+                archive.mkdir(parents=True, exist_ok=True)
+                target = archive / "dismissed-staging"
+                if not target.exists():
+                    os.replace(staged, target)
+        except Exception:
+            logger.exception("Report #%s: could not archive staging on dismiss", report_id)
+        report_fixes.set_report_status(report_id, "dismissed", note)
 
 
 def register_report_routes(app: Flask, request_db, user_db) -> None:
@@ -131,6 +141,11 @@ def register_report_routes(app: Flask, request_db, user_db) -> None:
 
         request_id = data.get("request_id")
         provider, provider_id = data.get("provider"), data.get("provider_id")
+        if (
+            (provider is not None and (not isinstance(provider, str) or len(provider) > 100))
+            or (provider_id is not None and (not isinstance(provider_id, str) or len(provider_id) > 100))
+        ):
+            return jsonify({"error": "Invalid field"}), 400
         req = None
         if request_id is not None:
             req = request_db.get_request(request_id)
@@ -138,6 +153,11 @@ def register_report_routes(app: Flask, request_db, user_db) -> None:
                 return jsonify({"error": "Request not found"}), 404
             # The fix searches with these, so they come from the (owned) request, not the client.
             provider, provider_id = req.get("provider"), req.get("provider_id")
+        elif provider:
+            from shelfmark.metadata_providers import is_provider_registered
+
+            if not is_provider_registered(provider):
+                return jsonify({"error": "Invalid field"}), 400
 
         library = "abs" if content_type == "audiobook" else "calibre"
         if item_id:
@@ -235,6 +255,6 @@ def register_report_routes(app: Flask, request_db, user_db) -> None:
     def admin_dismiss_report(report_id):
         note = ((request.get_json(silent=True) or {}).get("note") or "").strip()[:1000] or "Dismissed by admin"
         return _start(
-            report_id, ("needs_action", "awaiting_approval", "fixing"), "dismissed",
+            report_id, ("open", "needs_action", "awaiting_approval", "fixing"), "dismissed",
             lambda r: dismiss_worker(request_db, r, note),
         )

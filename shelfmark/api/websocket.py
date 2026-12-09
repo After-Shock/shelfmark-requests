@@ -209,6 +209,15 @@ class WebSocketManager:
         except Exception as e:
             logger.error(f"Error broadcasting download progress: {e}")
 
+    def broadcast_report_update(self, report_data: Optional[Dict[str, Any]] = None) -> None:
+        """Broadcast a media issue report status change via WebSocket."""
+        if not self.is_enabled():
+            return
+        try:
+            self.socketio.emit("report_update", report_data or {})
+        except Exception as e:
+            logger.error(f"Error broadcasting report update: {e}")
+
     def broadcast_notification(self, message: str, notification_type: str = 'info'):
         """Broadcast a notification message to all clients."""
         if not self.is_enabled():

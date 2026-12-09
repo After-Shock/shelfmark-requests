@@ -76,7 +76,7 @@ def test_cover_uses_provider_url_when_different(env):
 def test_cover_rematches_when_same_image(env):
     r = _report(env, request_id=_req(env, "http://new"))
     report_fixes.fix_metadata(env.requests, r["id"])
-    env.match.assert_called_once_with("abs1", "Dune", "Herbert", override_details=False)
+    env.match.assert_called_once_with("abs1", "Dune", "Herbert", override_details=False, override_cover=True)
     env.set_url.assert_not_called()
 
 
@@ -220,14 +220,22 @@ def test_fix_metadata_from_awaiting_approval(env):
 def test_details_rematch_uses_request_title_and_author(env):
     r = _report(env, "wrong_details", request_id=_req(env, None, "Dune", "Frank Herbert"))
     report_fixes.fix_metadata(env.requests, r["id"])
-    env.match.assert_called_once_with("abs1", "Dune", "Frank Herbert")
+    env.match.assert_called_once_with("abs1", "Dune", "Frank Herbert", override_details=True, override_cover=False)
 
 
 def test_details_rematch_uses_provider_book_without_request(env):
     env.load.return_value = SimpleNamespace(title="Dune", authors=["Frank Herbert", "Brian Herbert"])
     r = _report(env, "wrong_details")
     report_fixes.fix_metadata(env.requests, r["id"])
-    env.match.assert_called_once_with("abs1", "Dune", "Frank Herbert")
+    env.match.assert_called_once_with("abs1", "Dune", "Frank Herbert", override_details=True, override_cover=False)
+
+
+def test_details_rematch_no_match_moves_to_needs_action(env):
+    env.match.return_value = False
+    r = _report(env, "wrong_details")
+    report_fixes.fix_metadata(env.requests, r["id"])
+    after = report_db.get_report(env.requests, r["id"])
+    assert after["status"] == "needs_action" and "no matching" in after["resolution_note"]
 
 
 def test_multi_author_details_round_trip(env):

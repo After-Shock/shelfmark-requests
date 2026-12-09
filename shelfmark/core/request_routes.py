@@ -145,7 +145,30 @@ def _backfill_missing_metadata(request_db: RequestDB, request_id: int, req: dict
             logger.warning(f"Request #{request_id} metadata search returned no results for '{title}'")
             return req
 
-        best_match = results[0]
+        from shelfmark.core.audiobookshelf import _normalize, _titles_match
+
+        norm_author = _normalize(author) if author else ""
+        best_match = None
+        for candidate in results:
+            cand_title = getattr(candidate, "title", None) or ""
+            cand_authors = getattr(candidate, "authors", None) or []
+            if cand_title and not _titles_match(title, cand_title):
+                continue
+            if norm_author and cand_authors:
+                if not any(
+                    norm_author in _normalize(a) or _normalize(a) in norm_author
+                    for a in cand_authors
+                    if a
+                ):
+                    continue
+            best_match = candidate
+            break
+
+        if best_match is None:
+            logger.warning(
+                f"Request #{request_id} metadata search returned no matching title/author for '{title}' ({author})"
+            )
+            return req
         expected_release_date, provider_future_release_date = _provider_expected_release_date(
             req, getattr(best_match, "publish_date", None)
         )
@@ -415,6 +438,8 @@ def _start_approved_request(
     updated: dict,
     admin_user_id: int | None,
     admin_username: str | None,
+    *,
+    notify_approved: bool = True,
 ) -> dict:
     """Fill in metadata for a just-approved request and start its download.
 
@@ -431,7 +456,8 @@ def _start_approved_request(
         return prerelease
 
     _broadcast_request_update(updated)
-    _send_group_status_notifications(request_db, user_db, request_id, "approved")
+    if notify_approved:
+        _send_group_status_notifications(request_db, user_db, request_id, "approved")
 
     # Resolve linked route IDs to the live canonical before reserving work.
     download_request = _resolve_canonical_request(request_db, updated)
@@ -450,9 +476,11 @@ def _start_approved_request(
 def _auto_approve_request(request_db: RequestDB, user_db: UserDB, req: dict) -> dict:
     """Approve a new request on the user's behalf and start it in the background."""
     request_id = req["id"]
-    updated = request_db.update_request_status(request_id, "approved") or req
+    if req.get("status") != "approved":
+        updated = request_db.update_request_status(request_id, "approved") or req
+    else:
+        updated = req
     logger.info(f"Request #{request_id} approved automatically")
-    _broadcast_request_update(updated)
 
     def start() -> None:
         try:
@@ -554,7 +582,7 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
                 is_manual_request=is_manual_request,
                 is_released=is_released,
                 expected_release_date=expected_release_date,
-                status="prerelease_requested" if start_as_prerelease else "pending",
+                status="prerelease_requested" if start_as_prerelease else "approved",
             )
         except RequestLimitReached as e:
             quota = request_quota.quota_for(request_db, requester)
@@ -566,7 +594,7 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
         if outcome == "created":
             logger.info(f"Request created: #{req['id']} '{title}' by user {db_user_id}")
             _send_discord_new_request(req, user_db)
-            if req["status"] == "pending":
+            if req["status"] in ("pending", "approved"):
                 # Requests are approved automatically; failures land in Needs action.
                 req = _auto_approve_request(request_db, user_db, req)
             else:
@@ -805,7 +833,7 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
     @app.route("/api/requests/<int:request_id>/activate", methods=["POST"])
     @_require_admin
     def activate_prerelease_request_route(request_id):
-        """Activate a prerelease request immediately, moving it into the normal pending queue."""
+        """Activate a prerelease request immediately, approving and starting its download."""
         req = request_db.get_request(request_id)
         if not req:
             return jsonify({"error": "Request not found"}), 404
@@ -813,17 +841,26 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
             return jsonify({"error": f"Cannot activate a request with status '{req['status']}'"}), 400
 
         admin_user_id = _get_db_user_id()
+        admin_username = session.get("user_id")
         request_db.update_request_metadata(
             request_id,
             is_released=True,
             clear_expected_release_date=True,
         )
         updated = request_db.update_request_status(
-            request_id, "pending", approved_by=admin_user_id
+            request_id, "approved", approved_by=admin_user_id
         )
         logger.info(f"Request #{request_id} activated from prerelease by admin {admin_user_id}")
-        _broadcast_request_update(updated)
         _send_group_status_notifications(request_db, user_db, request_id, "activated")
+        updated = _start_approved_request(
+            request_db,
+            user_db,
+            request_id,
+            updated,
+            admin_user_id,
+            admin_username,
+            notify_approved=False,
+        )
         return jsonify(updated)
 
     @app.route("/api/requests/<int:request_id>/move-to-prerelease", methods=["POST"])
@@ -882,33 +919,15 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
         )
         logger.info(f"Request #{request_id} retrying by admin {admin_user_id}")
 
-        updated = _backfill_missing_metadata(request_db, request_id, updated)
-
-        prerelease = _move_to_prerelease_if_future_release(
-            request_db, request_id, updated, admin_user_id
+        updated = _start_approved_request(
+            request_db,
+            user_db,
+            request_id,
+            updated,
+            admin_user_id,
+            session.get("user_id"),
+            notify_approved=False,
         )
-        if prerelease:
-            _broadcast_request_update(prerelease)
-            return jsonify(prerelease)
-
-        _broadcast_request_update(updated)
-
-        # Start auto-download in background thread.
-        # Resolve linked route IDs to the live canonical before reserving work.
-        admin_username = session.get("user_id")
-        download_request = _resolve_canonical_request(request_db, updated)
-        canonical_request_id = download_request["id"]
-
-        if _acquire_download_slot(canonical_request_id):
-            thread = threading.Thread(
-                target=_auto_download_request,
-                args=(request_db, user_db, canonical_request_id, download_request, admin_user_id, admin_username),
-                daemon=True,
-            )
-            thread.start()
-        else:
-            logger.info(f"Request #{canonical_request_id} already being auto-downloaded, skipping")
-
         return jsonify(updated)
 
 
@@ -961,6 +980,8 @@ def _set_request_status(
     user_db: UserDB,
     request_id: int,
     status: str,
+    *,
+    notify_discord: bool = True,
     **kwargs,
 ) -> None:
     """Status change from background work: only if the request still exists and
@@ -975,7 +996,7 @@ def _set_request_status(
         _broadcast_request_update(updated)
         if status in {"fulfilled", "failed"}:
             _send_group_status_notifications(request_db, user_db, request_id, status)
-        if status == "fulfilled" and updated:
+        if status == "fulfilled" and updated and notify_discord:
             _send_discord_book_available(updated)
         # A series pack offer sends its own "Series Pack Available" alert.
         if status == "failed" and not kwargs.get("series_pack_offer"):
@@ -1121,9 +1142,10 @@ def resume_interrupted_requests(request_db: RequestDB, user_db: UserDB) -> None:
 
 
 def forget_release_retries(request_id: int) -> None:
-    """Drop leftover retry candidates once a request reaches a terminal state."""
+    """Drop leftover retry candidates and failed release history once a request reaches a terminal state."""
     with _retry_lock:
         _release_retries.pop(request_id, None)
+        _failed_release_ids.pop(request_id, None)
 
 
 def _cancel_request_download(req: dict | None) -> None:
@@ -1450,7 +1472,8 @@ def _auto_download_request(
             if owned:
                 note = f"Already in Audiobookshelf as '{owned['title']}'"
                 logger.info("Request #%s: %s; not downloading", request_id, note)
-                _safe_update_status("fulfilled", admin_note=note)
+                # Suppress the generic "Book Available" Discord post since _notify_admin sends the specific alert.
+                _safe_update_status("fulfilled", admin_note=note, notify_discord=False)
                 _notify_admin(req, user_db, "already_exists", "Audiobook Already Exists", note, pushover=False)
                 return
 

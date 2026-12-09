@@ -232,8 +232,13 @@ class ABSClient:
         if not item:
             return None
         meta = (item.get('media') or {}).get('metadata') or {}
-        return {'id': item_id, 'title': meta.get('title') or '', 'author': meta.get('authorName') or '',
-                'path': item.get('path') or ''}
+        return {
+            'id': item_id,
+            'title': meta.get('title') or '',
+            'author': meta.get('authorName') or '',
+            'series': meta.get('seriesName') or '',
+            'path': item.get('path') or '',
+        }
 
     def find_match(self, title: str, author: str) -> Optional[dict[str, Any]]:
         """First of find_matches, or None."""
@@ -261,10 +266,28 @@ class ABSClient:
     def set_cover_path(self, item_id: str, path: str) -> None:
         self._request('PATCH', f'/api/items/{item_id}/cover', json={'cover': path}).raise_for_status()
 
-    def match_item(self, item_id: str, title: str, author: str, override_details: bool = True) -> None:
-        self._request('POST', f'/api/items/{item_id}/match', json={
-            'title': title, 'author': author, 'overrideCover': True, 'overrideDetails': override_details,
-        }).raise_for_status()
+    def match_item(
+        self,
+        item_id: str,
+        title: str,
+        author: str,
+        override_details: bool = True,
+        override_cover: bool = True,
+    ) -> bool:
+        resp = self._request('POST', f'/api/items/{item_id}/match', json={
+            'title': title,
+            'author': author,
+            'overrideCover': override_cover,
+            'overrideDetails': override_details,
+        })
+        resp.raise_for_status()
+        try:
+            body = resp.json()
+        except Exception:
+            return True
+        if isinstance(body, dict) and 'updated' in body:
+            return bool(body['updated'])
+        return True
 
     def update_metadata(self, item_id: str, metadata: dict[str, Any]) -> None:
         self._request('PATCH', f'/api/items/{item_id}/media', json={'metadata': metadata}).raise_for_status()
