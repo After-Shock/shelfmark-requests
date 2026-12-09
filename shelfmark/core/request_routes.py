@@ -952,7 +952,7 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
 
 # Top search hit is often a dead md5 even when other copies download fine, so
 # keep a few spares per request and fall through on download failure.
-_MAX_RELEASE_ATTEMPTS = 3
+_MAX_RELEASE_ATTEMPTS = 5
 _release_retries: dict[int, dict] = {}
 # ponytail: in-memory, so a restart forgets dead copies; persist if retries keep repeating them
 _failed_release_ids: dict[int, set[str]] = {}

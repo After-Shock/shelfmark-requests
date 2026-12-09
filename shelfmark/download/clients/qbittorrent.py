@@ -57,6 +57,9 @@ _METADATA_TIMEOUT_SECONDS = 20 * 60
 # The torrent stays in qBittorrent either way.
 # ponytail: measured from added_on, not from when the swarm went dead; track that if seeders flap
 _DEAD_SWARM_TIMEOUT_SECONDS = 2 * 60 * 60
+# Every torrent Shelfmark adds carries this tag, so it can tell its own torrents
+# apart even after a restart (qBittorrent is shared; never touch anyone else's).
+_OWNER_TAG = "shelfmark"
 _ONE_WEEK_IN_SECONDS = 604800
 
 
@@ -236,7 +239,7 @@ class QBittorrentClient(DownloadClient):
         )
         self._category = config_text(config.get("QBITTORRENT_CATEGORY", "books"))
         self._download_dir = config_text(config.get("QBITTORRENT_DOWNLOAD_DIR", ""))
-        self._tags = _normalize_tags(config.get("QBITTORRENT_TAG", []))
+        self._tags = list(dict.fromkeys([*_normalize_tags(config.get("QBITTORRENT_TAG", [])), _OWNER_TAG]))
         # download_id -> qBittorrent's current primary hash, for identities that no
         # longer match it directly. See _resolve_torrent().
         self._primary_hashes: dict[str, str] = {}
@@ -677,6 +680,14 @@ class QBittorrentClient(DownloadClient):
             )
         except _QBITTORRENT_CLIENT_ERRORS as e:
             return DownloadStatus.error(self._log_error("get_status", e))
+
+    def is_owned(self, download_id: str) -> bool:
+        """True if the torrent carries Shelfmark's tag (added by Shelfmark)."""
+        try:
+            torrent, error = self._resolve_torrent(download_id)
+        except _QBITTORRENT_CLIENT_ERRORS:
+            return False
+        return bool(torrent) and not error and _OWNER_TAG in _normalize_tags(getattr(torrent, "tags", None))
 
     def remove(self, download_id: str, *, delete_files: bool = False) -> bool:
         """Remove a torrent from qBittorrent.
