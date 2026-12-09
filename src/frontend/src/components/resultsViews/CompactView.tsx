@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Book, ButtonStateInfo } from '../../types';
+import { Book } from '../../types';
 import { useSearchMode } from '../../contexts/SearchModeContext';
 import { BookActionButton } from '../BookActionButton';
 import { DisplayFieldBadges } from '../shared';
@@ -11,21 +11,16 @@ const SkeletonLoader = () => (
 interface CompactViewProps {
   book: Book;
   onDetails: (id: string) => Promise<void>;
-  onDownload: (book: Book) => Promise<void>;
-  onGetReleases: (book: Book) => Promise<void>;
-  buttonState: ButtonStateInfo;
   showDetailsButton?: boolean;
   animationDelay?: number;
   showSeriesPosition?: boolean;
-  isAdmin?: boolean;
   showRequestButton?: boolean;
   onRequest?: (book: Book) => void;
 }
 
-export const CompactView = ({ book, onDetails, onDownload, onGetReleases, buttonState, showDetailsButton = false, animationDelay = 0, showSeriesPosition = false, isAdmin, showRequestButton, onRequest }: CompactViewProps) => {
+export const CompactView = ({ book, onDetails, showDetailsButton = false, animationDelay = 0, showSeriesPosition = false, showRequestButton, onRequest }: CompactViewProps) => {
   const { searchMode } = useSearchMode();
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
-  const [isLoadingReleases, setIsLoadingReleases] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
@@ -36,15 +31,6 @@ export const CompactView = ({ book, onDetails, onDownload, onGetReleases, button
       await onDetails(id);
     } finally {
       setIsLoadingDetails(false);
-    }
-  };
-
-  const handleGetReleases = async (book: Book) => {
-    setIsLoadingReleases(true);
-    try {
-      await onGetReleases(book);
-    } finally {
-      setIsLoadingReleases(false);
     }
   };
 
@@ -169,13 +155,8 @@ export const CompactView = ({ book, onDetails, onDownload, onGetReleases, button
               </button>
               <BookActionButton
                 book={book}
-                buttonState={buttonState}
-                onDownload={onDownload}
-                onGetReleases={handleGetReleases}
-                isLoadingReleases={isLoadingReleases}
                 size="sm"
                 className="flex-1"
-                isAdmin={isAdmin}
                 showRequestButton={showRequestButton}
                 onRequest={onRequest}
               />
@@ -183,13 +164,8 @@ export const CompactView = ({ book, onDetails, onDownload, onGetReleases, button
           ) : (
             <BookActionButton
               book={book}
-              buttonState={buttonState}
-              onDownload={onDownload}
-              onGetReleases={handleGetReleases}
-              isLoadingReleases={isLoadingReleases}
               size="sm"
               fullWidth
-              isAdmin={isAdmin}
               showRequestButton={showRequestButton}
               onRequest={onRequest}
             />

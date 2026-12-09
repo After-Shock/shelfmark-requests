@@ -3,18 +3,16 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import {
   Book,
   BookRequest,
-  Release,
   StatusData,
   AppConfig,
   ContentType,
 } from './types';
-import { getBookInfo, getMetadataBookInfo, downloadBook, downloadRelease, cancelDownload, retryDownload, markDownloadComplete, clearCompleted, getConfig } from './services/api';
+import { getBookInfo, getMetadataBookInfo, cancelDownload, clearCompleted, getConfig } from './services/api';
 import { useToast } from './hooks/useToast';
 import { useRealtimeStatus } from './hooks/useRealtimeStatus';
 import { useAuth } from './hooks/useAuth';
 import { useSearch } from './hooks/useSearch';
 import { useUrlSearch } from './hooks/useUrlSearch';
-import { useDownloadTracking } from './hooks/useDownloadTracking';
 import { useRequests } from './hooks/useRequests';
 import { useTheme } from './hooks/useTheme';
 import { Header } from './components/Header';
@@ -22,8 +20,6 @@ import { SearchSection } from './components/SearchSection';
 import { AdvancedFilters } from './components/AdvancedFilters';
 import { ResultsSection } from './components/ResultsSection';
 import { DetailsModal } from './components/DetailsModal';
-import { EmailRecipientModal } from './components/EmailRecipientModal';
-import { ReleaseModal } from './components/ReleaseModal';
 import { DownloadsSidebar } from './components/DownloadsSidebar';
 import { RequestsSidebar } from './components/RequestsSidebar';
 import { UserDashboard } from './components/UserDashboard';
@@ -36,7 +32,6 @@ import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SettingsModal } from './components/settings';
 import { AccountModal } from './components/AccountModal';
 import { ConfigSetupBanner } from './components/ConfigSetupBanner';
-import { OnboardingModal } from './components/OnboardingModal';
 import { ManualRequestModal } from './components/ManualRequestModal';
 import { ReportProblemModal, ReportTarget } from './components/ReportProblemModal';
 import { ReportContext } from './contexts/ReportContext';
@@ -47,7 +42,6 @@ import { buildSearchQuery } from './utils/buildSearchQuery';
 import { getRequestOutcomeMessage } from './utils/requestOutcome';
 import type { MediaReport } from './types';
 import type { ReportAction } from './services/api';
-import { UserCancelledError, isUserCancelledError } from './utils/errors';
 import { withBasePath } from './utils/basePath';
 import { SearchModeProvider } from './contexts/SearchModeContext';
 import './styles.css';
@@ -71,16 +65,6 @@ function App() {
   } = useRealtimeStatus({
     pollInterval: 5000,
   });
-
-  // Download tracking for universal mode
-  const {
-    bookToReleaseMap,
-    trackRelease,
-    markBookCompleted,
-    clearTracking,
-    getButtonState,
-    getUniversalButtonState,
-  } = useDownloadTracking(currentStatus);
 
   // Authentication state and handlers
   // Initialized first since search hook needs auth state
@@ -133,7 +117,6 @@ function App() {
     showToast,
     setIsAuthenticated,
     authRequired,
-    onSearchReset: clearTracking,
     contentType,
   });
 
@@ -142,16 +125,14 @@ function App() {
     // Clear all UI state before logout
     setBooks([]);
     setSelectedBook(null);
-    setReleaseBook(null);
     setSearchInput('');
     setShowAdvanced(false);
-    clearTracking();
     setDownloadsSidebarOpen(false);
     setRequestsSidebarOpen(false);
 
     // Then perform logout
     await handleLogout();
-  }, [handleLogout, setBooks, clearTracking, setSearchInput, setShowAdvanced]);
+  }, [handleLogout, setBooks, setSearchInput, setShowAdvanced]);
 
   // Request workflow (Overseerr-style)
   const requestsEnabled = authRequired && isAuthenticated;
@@ -270,7 +251,6 @@ function App() {
 
   // UI state
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
-  const [releaseBook, setReleaseBook] = useState<Book | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [downloadsSidebarOpen, setDownloadsSidebarOpen] = useState(false);
   const [requestsSidebarOpen, setRequestsSidebarOpen] = useState(false);
@@ -297,59 +277,7 @@ function App() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [configBannerOpen, setConfigBannerOpen] = useState(false);
-  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [showManualRequestModal, setShowManualRequestModal] = useState(false);
-  const [emailRecipientModalOpen, setEmailRecipientModalOpen] = useState(false);
-  const emailRecipientPromiseRef = useRef<{
-    resolve: (nickname: string) => void;
-    reject: (error: Error) => void;
-  } | null>(null);
-
-  const openEmailRecipientPicker = useCallback(async (): Promise<string> => {
-    const recipients = config?.email_recipients ?? [];
-    if (!config || config.books_output_mode !== 'email') {
-      return '';
-    }
-
-    if (recipients.length === 0) {
-      throw new Error('No email recipients configured');
-    }
-
-    if (recipients.length === 1) {
-      return recipients[0]?.nickname ?? '';
-    }
-
-    if (emailRecipientPromiseRef.current) {
-      throw new Error('Email recipient picker already open');
-    }
-
-    setEmailRecipientModalOpen(true);
-    return new Promise((resolve, reject) => {
-      emailRecipientPromiseRef.current = { resolve, reject };
-    });
-  }, [config]);
-
-  const handleEmailRecipientSelect = useCallback((nickname: string) => {
-    const pending = emailRecipientPromiseRef.current;
-    emailRecipientPromiseRef.current = null;
-    setEmailRecipientModalOpen(false);
-    pending?.resolve(nickname);
-  }, []);
-
-  const handleEmailRecipientCancel = useCallback(() => {
-    const pending = emailRecipientPromiseRef.current;
-    emailRecipientPromiseRef.current = null;
-    setEmailRecipientModalOpen(false);
-    pending?.reject(new UserCancelledError());
-  }, []);
-
-  // Expose debug function to trigger onboarding from browser console
-  useEffect(() => {
-    (window as unknown as { showOnboarding: () => void }).showOnboarding = () => setOnboardingOpen(true);
-    return () => {
-      delete (window as unknown as { showOnboarding?: () => void }).showOnboarding;
-    };
-  }, []);
 
   // URL-based search: parse URL params for automatic search on page load
   const urlSearchEnabled = isAuthenticated && config !== null;
@@ -431,13 +359,6 @@ function App() {
           link.click();
           document.body.removeChild(link);
         }
-
-        // Track completed release IDs in session state for universal mode
-        Object.entries(bookToReleaseMap).forEach(([metadataBookId, releaseIds]) => {
-          if (releaseIds.includes(bookId)) {
-            markBookCompleted(metadataBookId);
-          }
-        });
       }
     });
 
@@ -450,7 +371,7 @@ function App() {
         showToast(`${book.title || 'Book'}: ${errorMsg}`, 'error');
       }
     });
-  }, [showToast, bookToReleaseMap, markBookCompleted, config]);
+  }, [showToast, config]);
 
   // Detect status changes when currentStatus updates
   useEffect(() => {
@@ -469,16 +390,10 @@ function App() {
       if (mode === 'settings-saved' && prevSearchModeRef.current !== cfg.search_mode) {
         setBooks([]);
         setSelectedBook(null);
-        clearTracking();
       }
 
       prevSearchModeRef.current = cfg.search_mode;
       setConfig(cfg);
-
-      // Show onboarding modal on first run (settings enabled but not completed yet)
-      if (mode === 'initial' && cfg.settings_enabled && !cfg.onboarding_complete) {
-        setOnboardingOpen(true);
-      }
 
       // Determine the default sort based on search mode
       const defaultSort = cfg.search_mode === 'universal'
@@ -504,7 +419,7 @@ function App() {
     } catch (error) {
       console.error('Failed to load config:', error);
     }
-  }, [setBooks, setAdvancedFilters, clearTracking]);
+  }, [setBooks, setAdvancedFilters]);
 
   // Fetch config when authenticated
   useEffect(() => {
@@ -627,33 +542,6 @@ function App() {
     }
   };
 
-  // Handle "Find Downloads" from DetailsModal
-  const handleFindDownloads = (book: Book) => {
-    setSelectedBook(null);
-    setReleaseBook(book);
-  };
-
-  // Download book
-  const handleDownload = async (book: Book): Promise<void> => {
-    try {
-      let emailRecipient: string | undefined;
-      if (config?.books_output_mode === 'email' && contentType === 'ebook') {
-        emailRecipient = await openEmailRecipientPicker();
-      }
-
-      await downloadBook(book.id, emailRecipient);
-      await fetchStatus();
-    } catch (error) {
-      if (isUserCancelledError(error)) {
-        // Important: rethrow so buttons can reset their "Queuing..." state.
-        throw error;
-      }
-      console.error('Download failed:', error);
-      showToast(error instanceof Error ? error.message : 'Failed to queue download', 'error');
-      throw error;
-    }
-  };
-
   // Handle book request (non-admin users)
   const handleRequest = useCallback(async (book: Book, preferAlternateVersion?: boolean) => {
     try {
@@ -734,96 +622,6 @@ function App() {
     }
   };
 
-  // Retry failed download
-  const handleRetryDownload = async (id: string) => {
-    try {
-      await retryDownload(id);
-      await fetchStatus();
-      showToast('Download retrying...', 'success');
-    } catch (error) {
-      console.error('Retry failed:', error);
-      showToast(error instanceof Error ? error.message : 'Failed to retry download', 'error');
-    }
-  };
-
-  // Mark download as complete
-  const handleMarkDownloadComplete = async (id: string) => {
-    try {
-      await markDownloadComplete(id);
-      await fetchStatus();
-      showToast('Marked as complete', 'success');
-    } catch (error) {
-      console.error('Mark complete failed:', error);
-      showToast(error instanceof Error ? error.message : 'Failed to mark download as complete', 'error');
-    }
-  };
-
-  // Open release modal
-  const handleGetReleases = async (book: Book) => {
-    if (book.provider && book.provider_id) {
-      try {
-        const fullBook = await getMetadataBookInfo(book.provider, book.provider_id);
-        setReleaseBook({
-          ...book,
-          description: fullBook.description || book.description,
-          isbn_10: book.isbn_10 || fullBook.isbn_10,
-          isbn_13: book.isbn_13 || fullBook.isbn_13,
-          series_name: fullBook.series_name,
-          series_position: fullBook.series_position,
-          series_count: fullBook.series_count,
-        });
-      } catch (error) {
-        console.error('Failed to load book description, using search data:', error);
-        setReleaseBook(book);
-      }
-    } else {
-      setReleaseBook(book);
-    }
-  };
-
-  // Handle download from ReleaseModal
-  const handleReleaseDownload = async (book: Book, release: Release, releaseContentType: ContentType) => {
-    try {
-      let emailRecipient: string | undefined;
-      if (config?.books_output_mode === 'email' && releaseContentType === 'ebook') {
-        emailRecipient = await openEmailRecipientPicker();
-      }
-
-      trackRelease(book.id, release.source_id);
-
-      await downloadRelease({
-        source: release.source,
-        source_id: release.source_id,
-        title: book.title,    // Use book metadata title, not release/torrent title
-        author: book.author,  // Pass author from metadata
-        year: book.year,      // Pass year from metadata
-        format: release.format,
-        size: release.size,
-        size_bytes: release.size_bytes,
-        download_url: release.download_url,
-        protocol: release.protocol,
-        indexer: release.indexer,
-        seeders: release.seeders,
-        extra: release.extra,
-        preview: book.preview,  // Pass book cover from metadata
-        content_type: releaseContentType,  // For audiobook directory routing
-        series_name: book.series_name,
-        series_position: book.series_position,
-        subtitle: book.subtitle,
-        isbn: book.isbn_13 || book.isbn_10,
-        email_recipient: emailRecipient,
-      });
-      await fetchStatus();
-    } catch (error) {
-      if (isUserCancelledError(error)) {
-        throw error;
-      }
-      console.error('Release download failed:', error);
-      showToast(error instanceof Error ? error.message : 'Failed to queue download', 'error');
-      throw error;
-    }
-  };
-
   const bookLanguages = config?.book_languages || DEFAULT_LANGUAGES;
   const supportedFormats = config?.supported_formats || DEFAULT_SUPPORTED_FORMATS;
   const defaultLanguageCodes =
@@ -839,8 +637,6 @@ function App() {
     // Clear UI state
     setSearchInput('');
     setSelectedBook(null);
-    setReleaseBook(null);
-    clearTracking();
 
     // Set sort to series_order (but don't show advanced panel or persist series value)
     const newFilters = { ...advancedFilters, sort: 'series_order' };
@@ -856,7 +652,7 @@ function App() {
       searchMode,
     });
     handleSearch(query, config, { ...searchFieldValues, series: seriesName });
-  }, [setSearchInput, clearTracking, searchFieldValues, advancedFilters, setAdvancedFilters, bookLanguages, defaultLanguageCodes, searchMode, config, handleSearch]);
+  }, [setSearchInput, searchFieldValues, advancedFilters, setAdvancedFilters, bookLanguages, defaultLanguageCodes, searchMode, config, handleSearch]);
 
   const mainAppContent = (
     <SearchModeProvider searchMode={searchMode}>
@@ -983,10 +779,6 @@ function App() {
           books={books}
           visible={hasResults}
           onDetails={handleShowDetails}
-          onDownload={handleDownload}
-          onGetReleases={handleGetReleases}
-          getButtonState={getButtonState}
-          getUniversalButtonState={getUniversalButtonState}
           sortValue={advancedFilters.sort}
           onSortChange={(value) => handleSortChange(value, config)}
           metadataSortOptions={config?.metadata_sort_options}
@@ -994,7 +786,6 @@ function App() {
           isLoadingMore={isLoadingMore}
           onLoadMore={() => loadMore(config)}
           totalFound={totalFound}
-          isAdmin={isAdmin}
           showRequestButton={requestsEnabled}
           onRequest={handleRequest}
         />
@@ -1003,39 +794,12 @@ function App() {
           <DetailsModal
             book={selectedBook}
             onClose={() => setSelectedBook(null)}
-            onDownload={handleDownload}
-            onFindDownloads={handleFindDownloads}
             onSearchSeries={handleSearchSeries}
-            buttonState={getButtonState(selectedBook.id)}
             onRequest={handleRequest}
-            isAdmin={isAdmin}
             showRequestButton={requestsEnabled}
             contentType={contentType}
           />
         )}
-
-        {releaseBook && (
-          <ReleaseModal
-            book={releaseBook}
-            onClose={() => setReleaseBook(null)}
-            onDownload={handleReleaseDownload}
-            supportedFormats={supportedFormats}
-            supportedAudiobookFormats={config?.supported_audiobook_formats || []}
-            contentType={contentType}
-            defaultLanguages={defaultLanguageCodes}
-            bookLanguages={bookLanguages}
-            currentStatus={currentStatus}
-            defaultReleaseSource={config?.default_release_source}
-            onSearchSeries={handleSearchSeries}
-          />
-        )}
-
-        <EmailRecipientModal
-          isOpen={emailRecipientModalOpen}
-          recipients={config?.email_recipients ?? []}
-          onSelect={handleEmailRecipientSelect}
-          onCancel={handleEmailRecipientCancel}
-        />
 
         {showManualRequestModal && (
           <ManualRequestModal
@@ -1087,8 +851,6 @@ function App() {
         status={currentStatus}
         onClearCompleted={handleClearCompleted}
         onCancel={handleCancel}
-        onRetry={handleRetryDownload}
-        onMarkComplete={handleMarkDownloadComplete}
       />
 
       {requestsEnabled && (
@@ -1160,14 +922,6 @@ function App() {
           setConfigBannerOpen(false);
           setSettingsOpen(true);
         }}
-      />
-
-      {/* Onboarding wizard shown on first run */}
-      <OnboardingModal
-        isOpen={onboardingOpen}
-        onClose={() => setOnboardingOpen(false)}
-        onComplete={() => loadConfig('settings-saved')}
-        onShowToast={showToast}
       />
 
     </ReportContext.Provider>

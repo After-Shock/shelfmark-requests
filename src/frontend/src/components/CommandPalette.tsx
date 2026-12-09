@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Command, defaultFilter } from 'cmdk';
 import { BookRequest } from '../types';
 import { STATUS_STYLES } from './RequestsSidebar';
+import { withBasePath } from '../utils/basePath';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -78,8 +79,8 @@ export const CommandPalette = ({
     ['Open settings', onOpenSettings],
     ['Account settings', onOpenAccount],
     [`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`, onToggleTheme],
-    ['Go to ebook library', libraryUrl ? () => void window.open(libraryUrl, '_blank', 'noopener') : undefined],
-    ['Go to audiobook library', audiobookLibraryUrl ? () => void window.open(audiobookLibraryUrl, '_blank', 'noopener') : undefined],
+    ['Go to ebook library', libraryUrl ? () => void window.open(withBasePath('/api/sso/calibre_web'), '_blank', 'noopener') : undefined],
+    ['Go to audiobook library', audiobookLibraryUrl ? () => void window.open(withBasePath('/api/sso/audiobookshelf'), '_blank', 'noopener') : undefined],
     ['Log out', onLogout],
   ] as [string, (() => void) | undefined][]).filter((a): a is [string, () => void] => !!a[1]);
 

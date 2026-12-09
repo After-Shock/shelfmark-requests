@@ -13,14 +13,12 @@ const API = {
   download: `${API_BASE}/download`,
   status: `${API_BASE}/status`,
   cancelDownload: `${API_BASE}/download`,
-  setPriority: `${API_BASE}/queue`,
   clearCompleted: `${API_BASE}/queue/clear`,
   config: `${API_BASE}/config`,
   login: `${API_BASE}/auth/login`,
   logout: `${API_BASE}/auth/logout`,
   authCheck: `${API_BASE}/auth/check`,
   settings: `${API_BASE}/settings`,
-  absCheck: `${API_BASE}/abs/check`,
 };
 
 // Custom error class for authentication failures
@@ -237,14 +235,6 @@ export const cancelDownload = async (id: string): Promise<void> => {
   await fetchJSON(`${API.cancelDownload}/${encodeURIComponent(id)}/cancel`, { method: 'DELETE' });
 };
 
-export const retryDownload = async (id: string): Promise<void> => {
-  await fetchJSON(`${API.cancelDownload}/${encodeURIComponent(id)}/retry`, { method: 'POST' });
-};
-
-export const markDownloadComplete = async (id: string): Promise<void> => {
-  await fetchJSON(`${API.cancelDownload}/${encodeURIComponent(id)}/mark-complete`, { method: 'POST' });
-};
-
 export const clearCompleted = async (): Promise<void> => {
   await fetchJSON(`${API_BASE}/queue/clear`, { method: 'DELETE' });
 };
@@ -294,47 +284,6 @@ export const executeSettingsAction = async (
   return fetchJSON<ActionResult>(`${API.settings}/${tabName}/action/${actionKey}`, {
     method: 'POST',
     body: currentValues ? JSON.stringify(currentValues) : undefined,
-  });
-};
-
-// Onboarding API functions
-
-export interface OnboardingStepCondition {
-  field: string;
-  value: unknown;
-}
-
-export interface OnboardingStep {
-  id: string;
-  title: string;
-  tab: string;
-  fields: import('../types/settings').SettingsField[];
-  showWhen?: OnboardingStepCondition[];  // Array of conditions (all must be true)
-  optional?: boolean;
-}
-
-export interface OnboardingConfig {
-  steps: OnboardingStep[];
-  values: Record<string, unknown>;
-  complete: boolean;
-}
-
-export const getOnboarding = async (): Promise<OnboardingConfig> => {
-  return fetchJSON<OnboardingConfig>(`${API_BASE}/onboarding`);
-};
-
-export const saveOnboarding = async (
-  values: Record<string, unknown>
-): Promise<{ success: boolean; message: string }> => {
-  return fetchJSON<{ success: boolean; message: string }>(`${API_BASE}/onboarding`, {
-    method: 'POST',
-    body: JSON.stringify(values),
-  });
-};
-
-export const skipOnboarding = async (): Promise<{ success: boolean; message: string }> => {
-  return fetchJSON<{ success: boolean; message: string }>(`${API_BASE}/onboarding/skip`, {
-    method: 'POST',
   });
 };
 
@@ -470,10 +419,6 @@ export const getAdminUsers = async (): Promise<AdminUser[]> => {
   return fetchJSON<AdminUser[]>(`${API_BASE}/admin/users`);
 };
 
-export const getAdminUser = async (userId: number): Promise<AdminUser> => {
-  return fetchJSON<AdminUser>(`${API_BASE}/admin/users/${userId}`);
-};
-
 export const createAdminUser = async (
   data: { username: string; password: string; email?: string; display_name?: string; role?: string }
 ): Promise<AdminUser> => {
@@ -537,16 +482,6 @@ export const deleteAdminUser = async (userId: number): Promise<{ success: boolea
   return fetchJSON<{ success: boolean }>(`${API_BASE}/admin/users/${userId}`, {
     method: 'DELETE',
   });
-};
-
-export interface DownloadDefaults {
-  OIDC_ADMIN_GROUP: string;
-  OIDC_USE_ADMIN_GROUP: boolean;
-  OIDC_AUTO_PROVISION: boolean;
-}
-
-export const getDownloadDefaults = async (): Promise<DownloadDefaults> => {
-  return fetchJSON<DownloadDefaults>(`${API_BASE}/admin/download-defaults`);
 };
 
 // Auth setup and registration
@@ -640,15 +575,6 @@ export const addLibraryAccount = async (data: {
     method: 'POST',
     body: JSON.stringify(data),
   });
-};
-
-// Audiobookshelf library ownership check
-export const checkAbsOwned = async (
-  title: string,
-  author: string
-): Promise<{ owned: boolean; match: { title: string; author: string } | null }> => {
-  const params = new URLSearchParams({ title, author });
-  return fetchJSON(`${API.absCheck}?${params.toString()}`);
 };
 
 // Book request API functions

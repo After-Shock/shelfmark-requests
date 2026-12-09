@@ -1,22 +1,17 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Book, ButtonStateInfo, isMetadataBook } from '../types';
+import { Book, isMetadataBook } from '../types';
 import { Dialog, ModalRoot, ignoreToastClicks, focusDialog } from './shared/ModalRoot';
 
 interface DetailsModalProps {
   book: Book | null;
   onClose: () => void;
-  onDownload: (book: Book) => Promise<void>;
-  onFindDownloads?: (book: Book) => void;  // For Universal mode
-  onSearchSeries?: (seriesName: string) => void;  // Callback to search for series
-  buttonState: ButtonStateInfo;
-  onRequest?: (book: Book, preferAlternateVersion?: boolean) => void;  // Request workflow
-  isAdmin?: boolean;
+  onSearchSeries?: (seriesName: string) => void;
+  onRequest?: (book: Book, preferAlternateVersion?: boolean) => void;
   showRequestButton?: boolean;
   contentType?: 'ebook' | 'audiobook';
 }
 
-export const DetailsModal = ({ book, onClose, onDownload: _onDownload, onFindDownloads: _onFindDownloads, onSearchSeries, buttonState, onRequest, isAdmin: _isAdmin, showRequestButton, contentType }: DetailsModalProps) => {
-  const [isQueuing, setIsQueuing] = useState(false);
+export const DetailsModal = ({ book, onClose, onSearchSeries, onRequest, showRequestButton, contentType }: DetailsModalProps) => {
   const [isClosing, setIsClosing] = useState(false);
   const [preferAlternateVersion, setPreferAlternateVersion] = useState(false);
 
@@ -27,16 +22,6 @@ export const DetailsModal = ({ book, onClose, onDownload: _onDownload, onFindDow
       setIsClosing(false);
     }, 150);
   }, [onClose]);
-
-  // Clear queuing state and close modal once button state changes from download
-  useEffect(() => {
-    if (isQueuing && buttonState.state !== 'download') {
-      setIsQueuing(false);
-      // Close modal after status has updated
-      const timer = setTimeout(handleClose, 500);
-      return () => clearTimeout(timer);
-    }
-  }, [buttonState.state, isQueuing, handleClose]);
 
   // Reset alternate version preference when a different book is opened
   useEffect(() => {

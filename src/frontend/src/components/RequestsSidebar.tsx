@@ -459,7 +459,6 @@ export const RequestsSidebar = ({
     const isHistoryItem = HISTORY_STATUSES.includes(req.status);
     // Show retry for: failed, cancelled, denied, stuck downloading, or approved (audiobooks)
     const isRetryable = req.status === 'failed' || req.status === 'cancelled' || req.status === 'denied' || req.status === 'downloading' || req.status === 'approved';
-    const isDeniable = req.status === 'pending' || req.status === 'approved' || req.status === 'downloading' || req.status === 'failed';
     // Show "Mark Completed" for any non-fulfilled/non-cancelled request
     const canMarkCompleted = req.status !== 'fulfilled' && req.status !== 'cancelled';
     // Admins can also dismiss (hide) a failed request from Needs action.
@@ -663,30 +662,6 @@ export const RequestsSidebar = ({
                   >
                     {isProcessing(req.id) ? 'Retrying...' : 'Retry'}
                   </button>
-                  {canMarkCompleted && (
-                    <button
-                      type="button"
-                      onClick={() => handleMarkCompletedClick(req.id)}
-                      disabled={isProcessing(req.id)}
-                      className="px-2 py-0.5 text-xs font-medium rounded-lg bg-green-500/20 text-green-700 dark:text-green-300 hover:bg-green-500/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      {isProcessing(req.id) ? 'Marking...' : 'Mark Completed'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => handleDenyClick(req.id)}
-                    disabled={isProcessing(req.id)}
-                    className="px-2 py-0.5 text-xs font-medium rounded-lg bg-red-500/20 text-red-700 dark:text-red-300 hover:bg-red-500/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {isProcessing(req.id) && denyNoteId === req.id ? 'Processing...' : 'Deny'}
-                  </button>
-                </div>
-              )}
-
-              {/* Admin deny/complete buttons for other deniable statuses (non-pending, non-retryable) */}
-              {isAdmin && !isPending && !isRetryable && isDeniable && (
-                <div className="flex items-center gap-1 flex-wrap">
                   {canMarkCompleted && (
                     <button
                       type="button"

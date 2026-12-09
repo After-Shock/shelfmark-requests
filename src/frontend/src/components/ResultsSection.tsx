@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Book, ButtonStateInfo, SortOption } from '../types';
+import { Book, SortOption } from '../types';
 import { useSearchMode } from '../contexts/SearchModeContext';
 import { CardView } from './resultsViews/CardView';
 import { CompactView } from './resultsViews/CompactView';
@@ -18,10 +18,6 @@ interface ResultsSectionProps {
   books: Book[];
   visible: boolean;
   onDetails: (id: string) => Promise<void>;
-  onDownload: (book: Book) => Promise<void>;
-  onGetReleases: (book: Book) => Promise<void>;
-  getButtonState: (bookId: string) => ButtonStateInfo;
-  getUniversalButtonState: (bookId: string) => ButtonStateInfo;
   sortValue: string;
   onSortChange: (value: string) => void;
   metadataSortOptions?: SortOption[];
@@ -31,7 +27,6 @@ interface ResultsSectionProps {
   onLoadMore?: () => void;
   totalFound?: number;
   // Request workflow
-  isAdmin?: boolean;
   showRequestButton?: boolean;
   onRequest?: (book: Book) => void;
 }
@@ -40,10 +35,6 @@ export const ResultsSection = ({
   books,
   visible,
   onDetails,
-  onDownload,
-  onGetReleases,
-  getButtonState,
-  getUniversalButtonState,
   sortValue,
   onSortChange,
   metadataSortOptions,
@@ -51,7 +42,6 @@ export const ResultsSection = ({
   isLoadingMore,
   onLoadMore,
   totalFound,
-  isAdmin,
   showRequestButton,
   onRequest,
 }: ResultsSectionProps) => {
@@ -176,7 +166,7 @@ export const ResultsSection = ({
         </div>
       </div>
       {viewMode === 'list' ? (
-        <ListView books={books} onDetails={onDetails} onDownload={onDownload} onGetReleases={onGetReleases} getButtonState={getButtonState} getUniversalButtonState={getUniversalButtonState} showSeriesPosition={sortValue === 'series_order'} isAdmin={isAdmin} showRequestButton={showRequestButton} onRequest={onRequest} />
+        <ListView books={books} onDetails={onDetails} showSeriesPosition={sortValue === 'series_order'} showRequestButton={showRequestButton} onRequest={onRequest} />
       ) : (
         <div
           id="results-grid"
@@ -185,22 +175,14 @@ export const ResultsSection = ({
           {books.map((book, index) => {
             const shouldUseCardLayout = isDesktop && viewMode === 'card';
             const animationDelay = index * 50;
-            // Use appropriate button state function based on search mode
-            const buttonState = searchMode === 'universal'
-              ? getUniversalButtonState(book.id)
-              : getButtonState(book.id);
 
             return shouldUseCardLayout ? (
               <CardView
                 key={book.id}
                 book={book}
                 onDetails={onDetails}
-                onDownload={onDownload}
-                onGetReleases={onGetReleases}
-                buttonState={buttonState}
                 animationDelay={animationDelay}
                 showSeriesPosition={sortValue === 'series_order'}
-                isAdmin={isAdmin}
                 showRequestButton={showRequestButton}
                 onRequest={onRequest}
               />
@@ -209,13 +191,9 @@ export const ResultsSection = ({
                 key={book.id}
                 book={book}
                 onDetails={onDetails}
-                onDownload={onDownload}
-                onGetReleases={onGetReleases}
-                buttonState={buttonState}
                 showDetailsButton={!isDesktop}
                 animationDelay={animationDelay}
                 showSeriesPosition={sortValue === 'series_order'}
-                isAdmin={isAdmin}
                 showRequestButton={showRequestButton}
                 onRequest={onRequest}
               />

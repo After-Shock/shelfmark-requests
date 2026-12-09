@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Book, ButtonStateInfo } from '../../types';
+import { Book } from '../../types';
 import { useSearchMode } from '../../contexts/SearchModeContext';
 import { BookActionButton } from '../BookActionButton';
 import { DisplayFieldBadges } from '../shared';
@@ -11,20 +11,15 @@ const SkeletonLoader = () => (
 interface CardViewProps {
   book: Book;
   onDetails: (id: string) => Promise<void>;
-  onDownload: (book: Book) => Promise<void>;
-  onGetReleases: (book: Book) => Promise<void>;
-  buttonState: ButtonStateInfo;
   animationDelay?: number;
   showSeriesPosition?: boolean;
-  isAdmin?: boolean;
   showRequestButton?: boolean;
   onRequest?: (book: Book) => void;
 }
 
-export const CardView = ({ book, onDetails, onDownload, onGetReleases, buttonState, animationDelay = 0, showSeriesPosition = false, isAdmin, showRequestButton, onRequest }: CardViewProps) => {
+export const CardView = ({ book, onDetails, animationDelay = 0, showSeriesPosition = false, showRequestButton, onRequest }: CardViewProps) => {
   const { searchMode } = useSearchMode();
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
-  const [isLoadingReleases, setIsLoadingReleases] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
@@ -35,15 +30,6 @@ export const CardView = ({ book, onDetails, onDownload, onGetReleases, buttonSta
       await onDetails(id);
     } finally {
       setIsLoadingDetails(false);
-    }
-  };
-
-  const handleGetReleases = async (book: Book) => {
-    setIsLoadingReleases(true);
-    try {
-      await onGetReleases(book);
-    } finally {
-      setIsLoadingReleases(false);
     }
   };
 
@@ -171,13 +157,8 @@ export const CardView = ({ book, onDetails, onDownload, onGetReleases, buttonSta
           </button>
           <BookActionButton
             book={book}
-            buttonState={buttonState}
-            onDownload={onDownload}
-            onGetReleases={handleGetReleases}
-            isLoadingReleases={isLoadingReleases}
             size="sm"
             className="flex-1"
-            isAdmin={isAdmin}
             showRequestButton={showRequestButton}
             onRequest={onRequest}
           />
@@ -186,17 +167,12 @@ export const CardView = ({ book, onDetails, onDownload, onGetReleases, buttonSta
 
       <BookActionButton
         book={book}
-        buttonState={buttonState}
-        onDownload={onDownload}
-        onGetReleases={handleGetReleases}
-        isLoadingReleases={isLoadingReleases}
         className="hidden sm:flex rounded-none"
         fullWidth
         style={{
           borderBottomLeftRadius: '.75rem',
           borderBottomRightRadius: '.75rem',
         }}
-        isAdmin={isAdmin}
         showRequestButton={showRequestButton}
         onRequest={onRequest}
       />

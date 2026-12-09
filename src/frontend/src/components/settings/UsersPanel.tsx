@@ -2,11 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { AdminLibraryAccounts } from './AdminLibraryAccounts';
 import {
   AdminUser,
-  DownloadDefaults,
   InviteCode,
   PasswordResetCode,
   getAdminUsers,
-  getDownloadDefaults,
   createAdminUser,
   updateAdminUser,
   deleteAdminUser,
@@ -54,9 +52,6 @@ export const UsersPanel = ({ onShowToast }: UsersPanelProps) => {
   const [savingDefaultReportLimit, setSavingDefaultReportLimit] = useState(false);
   const [confirmResetAllReports, setConfirmResetAllReports] = useState(false);
 
-  // Edit view state
-  const [downloadDefaults, setDownloadDefaults] = useState<DownloadDefaults | null>(null);
-
   const fetchUsers = useCallback(async () => {
     try {
       setLoading(true);
@@ -92,14 +87,8 @@ export const UsersPanel = ({ onShowToast }: UsersPanelProps) => {
     fetchUsers();
   }, [fetchUsers]);
 
-  const startEditing = useCallback(async (user: AdminUser) => {
+  const startEditing = useCallback((user: AdminUser) => {
     setEditingUser({ ...user });
-
-    try {
-      setDownloadDefaults(await getDownloadDefaults());
-    } catch {
-      setDownloadDefaults(null);
-    }
   }, []);
 
   const handleDelete = async (userId: number) => {
@@ -116,16 +105,13 @@ export const UsersPanel = ({ onShowToast }: UsersPanelProps) => {
   const handleSaveEdit = async () => {
     if (!editingUser) return;
 
-    // Skip sending role when it's managed by OIDC group auth
-    const roleManaged = !!editingUser.oidc_subject && downloadDefaults?.OIDC_USE_ADMIN_GROUP === true;
-
     try {
       const result = await updateAdminUser(editingUser.id, {
         email: editingUser.email,
         display_name: editingUser.display_name,
         weekly_request_limit: editingUser.weekly_request_limit ?? null,
         weekly_report_limit: editingUser.weekly_report_limit ?? null,
-        ...(!roleManaged ? { role: editingUser.role } : {}),
+        role: editingUser.role,
       });
       setEditingUser(null);
       if (result.warnings?.length) {
@@ -305,27 +291,6 @@ export const UsersPanel = ({ onShowToast }: UsersPanelProps) => {
         </div>
 
         <div className="space-y-5 max-w-lg">
-          {editingUser.oidc_subject && (
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs bg-[var(--primary-muted)] text-[var(--primary-color)]">
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 shrink-0">
-                  <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a.75.75 0 000 1.5h.253a.25.25 0 01.244.304l-.459 2.066A1.75 1.75 0 0010.747 15H11a.75.75 0 000-1.5h-.253a.25.25 0 01-.244-.304l.459-2.066A1.75 1.75 0 009.253 9H9z" clipRule="evenodd" />
-                </svg>
-                This user authenticates via SSO. Password is managed by the identity provider.
-              </div>
-              {downloadDefaults?.OIDC_USE_ADMIN_GROUP === true && (
-                <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs bg-[var(--primary-muted)] text-[var(--primary-color)]">
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 shrink-0">
-                    <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a.75.75 0 000 1.5h.253a.25.25 0 01.244.304l-.459 2.066A1.75 1.75 0 0010.747 15H11a.75.75 0 000-1.5h-.253a.25.25 0 01-.244-.304l.459-2.066A1.75 1.75 0 009.253 9H9z" clipRule="evenodd" />
-                  </svg>
-                  {downloadDefaults?.OIDC_ADMIN_GROUP
-                    ? `Admin role is managed by the ${downloadDefaults.OIDC_ADMIN_GROUP} group in your identity provider.`
-                    : 'Admin group authorization is enabled but no group name is configured.'}
-                </div>
-              )}
-            </div>
-          )}
-
           <div className="space-y-1.5">
             <label className="text-sm font-medium">Display Name</label>
             <input
@@ -348,20 +313,17 @@ export const UsersPanel = ({ onShowToast }: UsersPanelProps) => {
             />
           </div>
 
-          {/* Hide role dropdown for OIDC users when admin group auth is on (like password) */}
-          {!(!!editingUser.oidc_subject && downloadDefaults?.OIDC_USE_ADMIN_GROUP === true) && (
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium">Role</label>
-              <select
-                value={editingUser.role}
-                onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}
-                className={inputClasses}
-              >
-                <option value="admin">Admin</option>
-                <option value="user">User</option>
-              </select>
-            </div>
-          )}
+          <div className="space-y-1.5">
+            <label className="text-sm font-medium">Role</label>
+            <select
+              value={editingUser.role}
+              onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}
+              className={inputClasses}
+            >
+              <option value="admin">Admin</option>
+              <option value="user">User</option>
+            </select>
+          </div>
 
           <div className="space-y-1.5">
             <label className="text-sm font-medium">Weekly request limit</label>
@@ -439,7 +401,7 @@ export const UsersPanel = ({ onShowToast }: UsersPanelProps) => {
     <div className="flex-1 overflow-y-auto p-6">
       <div className="flex items-center justify-between mb-4">
         <p className="text-xs opacity-60">
-          Users are created automatically via OIDC login, or manually below.
+          Manage local accounts, invites, password resets, and weekly limits.
         </p>
         <button
           onClick={() => setShowCreateForm(!showCreateForm)}
@@ -732,7 +694,7 @@ export const UsersPanel = ({ onShowToast }: UsersPanelProps) => {
         <div className="text-center py-8 space-y-2">
           <p className="text-sm opacity-50">No users yet.</p>
           <p className="text-xs opacity-40">
-            Create a local admin account before enabling OIDC to avoid getting locked out.
+            Create a local admin account before enabling Local authentication.
           </p>
         </div>
       ) : (

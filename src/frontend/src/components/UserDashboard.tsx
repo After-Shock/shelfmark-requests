@@ -203,7 +203,7 @@ export const UserDashboard = ({
                       </p>
                       {req.admin_note && (
                         <p className="text-xs opacity-70 italic truncate mt-0.5">
-                          Reason Denied {req.admin_note}
+                          {req.status === 'denied' ? 'Reason Denied: ' : 'Note: '}{req.admin_note}
                         </p>
                       )}
                     </div>

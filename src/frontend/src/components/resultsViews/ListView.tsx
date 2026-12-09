@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Book, ButtonStateInfo } from '../../types';
+import { Book } from '../../types';
 import { useSearchMode } from '../../contexts/SearchModeContext';
 import { BookActionButton } from '../BookActionButton';
 import { DisplayFieldIcon, DisplayFieldBadge } from '../shared';
@@ -8,12 +8,7 @@ import { getFormatColor, getLanguageColor } from '../../utils/colorMaps';
 interface ListViewProps {
   books: Book[];
   onDetails: (id: string) => Promise<void>;
-  onDownload: (book: Book) => Promise<void>;
-  onGetReleases: (book: Book) => Promise<void>;
-  getButtonState: (bookId: string) => ButtonStateInfo;
-  getUniversalButtonState: (bookId: string) => ButtonStateInfo;
   showSeriesPosition?: boolean;
-  isAdmin?: boolean;
   showRequestButton?: boolean;
   onRequest?: (book: Book) => void;
 }
@@ -51,10 +46,9 @@ const ListViewThumbnail = ({ preview, title }: { preview?: string; title?: strin
   );
 };
 
-export const ListView = ({ books, onDetails, onDownload, onGetReleases, getButtonState, getUniversalButtonState, showSeriesPosition = false, isAdmin, showRequestButton, onRequest }: ListViewProps) => {
+export const ListView = ({ books, onDetails, showSeriesPosition = false, showRequestButton, onRequest }: ListViewProps) => {
   const { searchMode } = useSearchMode();
   const [detailsLoadingId, setDetailsLoadingId] = useState<string | null>(null);
-  const [releasesLoadingId, setReleasesLoadingId] = useState<string | null>(null);
 
   if (books.length === 0) {
     return null;
@@ -66,15 +60,6 @@ export const ListView = ({ books, onDetails, onDownload, onGetReleases, getButto
       await onDetails(bookId);
     } finally {
       setDetailsLoadingId((current) => (current === bookId ? null : current));
-    }
-  };
-
-  const handleGetReleases = async (book: Book) => {
-    setReleasesLoadingId(book.id);
-    try {
-      await onGetReleases(book);
-    } finally {
-      setReleasesLoadingId((current) => (current === book.id ? null : current));
     }
   };
 
@@ -90,10 +75,6 @@ export const ListView = ({ books, onDetails, onDownload, onGetReleases, getButto
     >
       <div className="divide-y divide-gray-200/60 dark:divide-gray-800/60 w-full">
         {books.map((book, index) => {
-          // Use appropriate button state function based on search mode
-          const buttonState = searchMode === 'universal'
-            ? getUniversalButtonState(book.id)
-            : getButtonState(book.id);
           const isLoadingDetails = detailsLoadingId === book.id;
 
           // Compute color styles for direct mode badges
@@ -237,13 +218,7 @@ export const ListView = ({ books, onDetails, onDownload, onGetReleases, getButto
                   </button>
                   <BookActionButton
                     book={book}
-                    buttonState={buttonState}
-                    onDownload={onDownload}
-                    onGetReleases={handleGetReleases}
-                    isLoadingReleases={releasesLoadingId === book.id}
-                    variant="icon"
                     size="md"
-                    isAdmin={isAdmin}
                     showRequestButton={showRequestButton}
                     onRequest={onRequest}
                   />
