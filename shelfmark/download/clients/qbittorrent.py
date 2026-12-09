@@ -52,6 +52,11 @@ _METADATA_WAIT_INTERVAL_SECONDS = 0.5
 # A magnet whose metadata hasn't arrived by then has no live peers. Failing it lets
 # the request move on to its next release; the poll keeps the stall watchdog quiet.
 _METADATA_TIMEOUT_SECONDS = 20 * 60
+# A torrent with metadata but no complete copy in the swarm (availability < 1) can
+# never finish. Past this age, fail it so the request moves on to its next release.
+# The torrent stays in qBittorrent either way.
+# ponytail: measured from added_on, not from when the swarm went dead; track that if seeders flap
+_DEAD_SWARM_TIMEOUT_SECONDS = 2 * 60 * 60
 _ONE_WEEK_IN_SECONDS = 604800
 
 
@@ -626,6 +631,14 @@ class QBittorrentClient(DownloadClient):
                     and time.time() - added_on > _METADATA_TIMEOUT_SECONDS):
                 return DownloadStatus.error(
                     f"No peers: torrent metadata never arrived ({_METADATA_TIMEOUT_SECONDS // 60} min)"
+                )
+            availability = getattr(torrent, "availability", None)
+            if (state == "downloading" and torrent_state not in _METADATA_DOWNLOAD_STATES
+                    and isinstance(availability, (int, float)) and 0 <= availability < 1
+                    and getattr(torrent, "progress", 0.0) < 1.0
+                    and added_on and time.time() - added_on > _DEAD_SWARM_TIMEOUT_SECONDS):
+                return DownloadStatus.error(
+                    f"No seeders: no complete copy available after {_DEAD_SWARM_TIMEOUT_SECONDS // 3600} h"
                 )
 
             torrent_progress = getattr(torrent, "progress", 0.0)

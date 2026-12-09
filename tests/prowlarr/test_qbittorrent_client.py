@@ -29,8 +29,10 @@ class MockTorrent:
         infohash_v1=None,
         infohash_v2=None,
         added_on=None,
+        availability=None,
     ):
         self.added_on = added_on
+        self.availability = availability
         self.hash = hash_val
         self.name = name
         self.progress = progress
@@ -58,6 +60,8 @@ class MockTorrent:
             result["infohash_v2"] = self.infohash_v2
         if self.added_on is not None:
             result["added_on"] = self.added_on
+        if self.availability is not None:
+            result["availability"] = self.availability
         return result
 
 
@@ -381,6 +385,37 @@ class TestQBittorrentClientGetStatus:
         assert status.state_value == expected
         if expected == "downloading":
             assert status.message == "Fetching metadata"
+
+    @pytest.mark.parametrize(
+        "age_hours, availability, expected",
+        [(1, 0, "downloading"), (3, 0, "error"), (3, 0.5, "error"), (3, 1.2, "downloading")],
+    )
+    def test_get_status_gives_up_on_dead_swarm(self, monkeypatch, age_hours, availability, expected):
+        """No complete copy in the swarm for 2 h: error so the next release is tried."""
+        import time
+
+        config_values = {"QBITTORRENT_URL": "http://localhost:8080", "QBITTORRENT_CATEGORY": "test"}
+        monkeypatch.setattr(
+            "shelfmark.download.clients.qbittorrent.config.get",
+            lambda key, default="": config_values.get(key, default),
+        )
+        mock_torrent = MockTorrent(
+            progress=0, state="forcedDL", added_on=int(time.time()) - age_hours * 3600,
+            availability=availability,
+        )
+        mock_client_instance = MagicMock()
+        mock_client_instance._session.get.return_value = create_mock_session_response([mock_torrent])
+        mock_client_class = MagicMock(return_value=mock_client_instance)
+
+        with patch.dict("sys.modules", {"qbittorrentapi": MagicMock(Client=mock_client_class)}):
+            import importlib
+
+            import shelfmark.download.clients.qbittorrent as qb_module
+
+            importlib.reload(qb_module)
+            status = qb_module.QBittorrentClient().get_status("abc123")
+
+        assert status.state_value == expected
 
     def test_get_status_complete(self, monkeypatch):
         """Test status for completed torrent."""
