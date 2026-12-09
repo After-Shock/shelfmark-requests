@@ -24,8 +24,6 @@ from typing import Any, Protocol, TypedDict, TypeGuard
 from urllib.parse import urlparse
 
 import requests
-from seleniumbase import cdp_driver
-from seleniumbase.undetected.cdp_driver.connection import ProtocolException
 
 from shelfmark.bypass import BypassCancelledError
 from shelfmark.bypass.fingerprint import get_screen_size
@@ -91,16 +89,33 @@ _PGREP_PATH = shutil.which("pgrep")
 _PKILL_PATH = shutil.which("pkill")
 _RNG = random.SystemRandom()
 
-_CDP_OPERATION_ERRORS = (
+_CDP_OPERATION_ERRORS: tuple[type[BaseException], ...] = (
     asyncio.TimeoutError,
     AttributeError,
     NameError,
     OSError,
-    ProtocolException,
     RuntimeError,
     TypeError,
     ValueError,
 )
+cdp_driver: Any = None
+
+
+def _load_seleniumbase() -> None:
+    """Import SeleniumBase on demand (only needed in processes that actually drive Chrome)."""
+    global cdp_driver, _CDP_OPERATION_ERRORS
+    if cdp_driver is not None:
+        return
+    from seleniumbase import cdp_driver as _cdp_driver
+    from seleniumbase.undetected.cdp_driver.connection import ProtocolException as _ProtocolException
+
+    cdp_driver = _cdp_driver
+    if _ProtocolException not in _CDP_OPERATION_ERRORS:
+        _CDP_OPERATION_ERRORS = (*_CDP_OPERATION_ERRORS, _ProtocolException)
+
+
+if os.environ.get(_BYPASS_CHILD_ENV) == "1":
+    _load_seleniumbase()
 _PATH_INSPECTION_ERRORS = (OSError, RuntimeError, TypeError, ValueError)
 _REQUEST_OPERATION_ERRORS = (
     OSError,
@@ -1021,6 +1036,7 @@ def _get_proxy_string(url: str) -> str | None:
 
 async def _create_cdp_browser(url: str) -> Any:
     """Create a fresh CDP browser instance."""
+    _load_seleniumbase()
     browser_args = _get_browser_args()
     screen_width, screen_height = get_screen_size()
     display_width = screen_width + 100

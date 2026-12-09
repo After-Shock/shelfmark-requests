@@ -613,6 +613,9 @@ class QBittorrentClient(DownloadClient):
                 "forcedUP": ("seeding", "Seeding"),
                 "pausedDL": ("paused", "Paused"),
                 "pausedUP": ("paused", "Paused"),
+                # qBittorrent 5 renamed "paused" to "stopped"
+                "stoppedDL": ("paused", "Paused"),
+                "stoppedUP": ("paused", "Paused"),
                 "queuedDL": ("queued", "Queued"),
                 "queuedUP": ("queued", "Queued"),
                 "checkingDL": ("checking", "Checking files"),
@@ -642,9 +645,12 @@ class QBittorrentClient(DownloadClient):
                 )
 
             torrent_progress = getattr(torrent, "progress", 0.0)
-            # Don't mark complete while files are being moved to final location
-            # (qBittorrent moves files from incomplete → complete folder)
-            complete = torrent_progress >= 1.0 and torrent_state != "moving"
+            # Don't mark complete while files are still downloading/allocating/checking/moving
+            incomplete_states = {
+                "downloading", "stalledDL", "metaDL", "forcedMetaDL", "forcedDL",
+                "allocating", "queuedDL", "checkingDL", "checkingResumeData", "moving",
+            }
+            complete = torrent_progress >= 1.0 and torrent_state not in incomplete_states
 
             # For active downloads without a special message, leave message as None
             # so the handler can build the progress message

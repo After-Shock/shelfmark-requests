@@ -47,6 +47,11 @@ def _format_not_supported_error(rejected_files: List[Path], task: DownloadTask) 
     )
 
 
+# rarfile runs `unrar` as a subprocess; under gevent, subprocesses must start on the
+# default loop thread rather than the IO threadpool.
+_SUBPROCESS_ARCHIVE_SUFFIXES = frozenset({".rar"})
+
+
 def extract_archive_files(
     archive_path: Path,
     output_dir: Path,
@@ -56,12 +61,19 @@ def extract_archive_files(
     content_type = task.content_type
 
     try:
-        extracted_files, warnings, rejected_files = run_blocking_io(
-            extract_archive,
-            archive_path,
-            output_dir,
-            content_type,
-        )
+        if archive_path.suffix.lower() in _SUBPROCESS_ARCHIVE_SUFFIXES:
+            extracted_files, warnings, rejected_files = extract_archive(
+                archive_path,
+                output_dir,
+                content_type,
+            )
+        else:
+            extracted_files, warnings, rejected_files = run_blocking_io(
+                extract_archive,
+                archive_path,
+                output_dir,
+                content_type,
+            )
     except ArchiveExtractionError as exc:
         logger.warning(
             "Task %s: archive extraction failed for %s: %s",
@@ -126,7 +138,7 @@ def scan_directory_tree(
 
     is_audiobook = check_audiobook(content_type)
     if is_audiobook:
-        trackable_exts = {'.m4b', '.mp3', '.m4a', '.flac', '.ogg', '.wma', '.aac', '.wav'}
+        trackable_exts = {'.m4b', '.mp3', '.m4a', '.mp4', '.flac', '.opus', '.ogg', '.wma', '.aac', '.wav'}
     else:
         trackable_exts = {
             '.pdf', '.epub', '.mobi', '.azw', '.azw3', '.fb2', '.djvu', '.cbz', '.cbr',
@@ -162,7 +174,9 @@ def scan_directory_tree(
                 file_path = Path(root) / filename
                 suffix = file_path.suffix.lower()
 
-                if suffix in supported_exts:
+                # Keep archives out of book_files even if zip/rar is enabled as a format,
+                # so they go through the archive extraction path rather than importing whole.
+                if suffix in supported_exts and not is_archive(file_path):
                     book_files.append(file_path)
                 elif suffix in trackable_exts:
                     rejected_files.append(file_path)
@@ -332,7 +346,7 @@ def collect_staged_files(
 
     is_audiobook = check_audiobook(task.content_type)
     if is_audiobook:
-        trackable_exts = {'.m4b', '.mp3', '.m4a', '.flac', '.ogg', '.wma', '.aac', '.wav'}
+        trackable_exts = {'.m4b', '.mp3', '.m4a', '.mp4', '.flac', '.opus', '.ogg', '.wma', '.aac', '.wav'}
     else:
         trackable_exts = {
             '.pdf', '.epub', '.mobi', '.azw', '.azw3', '.fb2', '.djvu', '.cbz', '.cbr',

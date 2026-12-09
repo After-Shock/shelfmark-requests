@@ -1,8 +1,9 @@
 """Web scraping functions for AudiobookBay."""
 
+import base64
 import re
 import time
-from typing import List, Optional, Dict
+from typing import Any, List, Optional, Dict
 from urllib.parse import quote, quote_plus
 
 import requests
@@ -108,6 +109,20 @@ def _bootstrap_abb_session(
     )
 
 
+def _decode_post(post: Any) -> Any:
+    """Decode ABB's base64-encoded .post markup when present; return plain markup unchanged."""
+    raw = "".join(post.get_text(strip=True).split())
+    if not raw or len(raw) < 32:
+        return post
+    try:
+        html = base64.b64decode(raw, validate=True).decode("utf-8", "replace")
+    except ValueError:
+        return post
+    if "postTitle" not in html:
+        return post
+    return BeautifulSoup(html, "html.parser")
+
+
 def search_audiobookbay(
     query: str,
     max_pages: int = 1,
@@ -201,12 +216,13 @@ def search_audiobookbay(
             # Parse HTML
             soup = BeautifulSoup(page_html, 'html.parser')
             
-            # Extract book entries
-            posts = soup.select('.post')
+            # Extract book entries (decoding base64-wrapped .post markup when present)
+            posts = [_decode_post(p) for p in soup.select('.post')]
             if not posts:
                 # No more results
                 break
-            
+
+            parsed_before = len(results)
             for post in posts:
                 try:
                     # Extract title
@@ -288,6 +304,13 @@ def search_audiobookbay(
                 except Exception as e:
                     logger.debug(f"Skipping post due to error: {e}")
                     continue
+
+            if len(results) == parsed_before:
+                logger.warning(
+                    "AudiobookBay returned %d .post elements on page %d but none parsed (markup may have changed)",
+                    len(posts),
+                    page,
+                )
             
             # Rate limiting delay between pages
             if page < max_pages and rate_limit_delay > 0:
@@ -370,8 +393,11 @@ def extract_magnet_link(
             logger.warning("Info Hash not found on the page.")
             return None
         
-        # Clean up info hash (remove whitespace, ensure uppercase)
+        # Clean up and validate info hash (40-char SHA-1 hex or 32-char base32)
         info_hash = re.sub(r'\s+', '', info_hash).upper()
+        if not re.fullmatch(r'(?:[0-9A-F]{40}|[A-Z2-7]{32})', info_hash):
+            logger.warning(f"Invalid Info Hash format on AudiobookBay page: {info_hash!r}")
+            return None
         
         # 2. Extract Trackers
         # Find all <td> containing udp:// or http://

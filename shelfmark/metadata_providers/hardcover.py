@@ -390,8 +390,8 @@ class HardcoverProvider(MetadataProvider):
     def __init__(self, api_key: Optional[str] = None):
         """Initialize provider with optional API key (falls back to config)."""
         raw_key = api_key or app_config.get("HARDCOVER_API_KEY", "")
-        # Strip "Bearer " prefix if user pasted the full auth header from Hardcover
-        self.api_key = raw_key.removeprefix("Bearer ").strip() if raw_key else ""
+        # Strip "Bearer " prefix (case-insensitive) if user pasted the full auth header
+        self.api_key = re.sub(r"^bearer\s+", "", raw_key.strip(), flags=re.IGNORECASE).strip() if raw_key else ""
         self.session = requests.Session()
         if self.api_key:
             self.session.headers.update({
@@ -1037,8 +1037,8 @@ def _test_hardcover_connection(current_values: Optional[Dict[str, Any]] = None) 
 
     # Use current form values first, fall back to saved config
     raw_key = current_values.get("HARDCOVER_API_KEY") or app_config.get("HARDCOVER_API_KEY", "")
-    # Strip "Bearer " prefix if user pasted the full auth header from Hardcover
-    api_key = raw_key.removeprefix("Bearer ").strip() if raw_key else ""
+    # Strip "Bearer " prefix (case-insensitive) if user pasted the full auth header
+    api_key = re.sub(r"^bearer\s+", "", raw_key.strip(), flags=re.IGNORECASE).strip() if raw_key else ""
 
     key_len = len(api_key) if api_key else 0
     logger.debug(f"Hardcover test: key length={key_len}")
@@ -1048,8 +1048,12 @@ def _test_hardcover_connection(current_values: Optional[Dict[str, Any]] = None) 
         _save_connected_username(None)
         return {"success": False, "message": "API key is required"}
 
-    if key_len < 100:
-        return {"success": False, "message": f"API key seems too short ({key_len} chars). Expected 500+ chars."}
+    # Hardcover now issues short opaque personal access tokens ("hc_pat_...") in addition to legacy JWTs.
+    if not api_key.startswith("hc_pat_") and key_len < 100:
+        return {
+            "success": False,
+            "message": f"API key seems too short ({key_len} chars). Expected a key starting with hc_pat_ or 100+ chars.",
+        }
 
     try:
         provider = HardcoverProvider(api_key=api_key)

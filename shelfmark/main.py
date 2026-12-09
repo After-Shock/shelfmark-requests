@@ -757,11 +757,17 @@ def api_health() -> Union[Response, Tuple[Response, int]]:
     Returns:
         flask.Response: JSON with status "ok" and optional degraded features.
     """
-    response = {"status": "ok"}
+    response: Dict[str, Any] = {"status": "ok"}
 
     # Report degraded features
     if not backend.WEBSOCKET_AVAILABLE:
         response["degraded"] = {"websocket": "WebSocket unavailable - real-time updates disabled"}
+
+    coordinator_up = backend.coordinator_running()
+    response["coordinator"] = "running" if coordinator_up else "stopped"
+    if not coordinator_up:
+        response["status"] = "error"
+        return jsonify(response), 503
 
     return jsonify(response)
 

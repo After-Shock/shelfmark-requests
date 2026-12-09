@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from threading import Event
 from typing import Callable, Dict, List, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -160,13 +160,17 @@ def search_books(query: str, filters: SearchFilters) -> List[BookInfo]:
         SearchUnavailable: If Anna's Archive cannot be reached
         Exception: If parsing fails
     """
-    query_html = quote(query)
-
+    # isbn13:/isbn10: boolean syntax 404s on AA; search bare deduplicated ISBN tokens instead.
     if filters.isbn:
-        isbns = " || ".join(
-            [f"('isbn13:{isbn}' || 'isbn10:{isbn}')" for isbn in filters.isbn]
-        )
-        query_html = quote(f"({isbns}) {query}")
+        tokens: list[str] = []
+        for isbn in filters.isbn:
+            if isbn not in tokens:
+                tokens.append(isbn)
+        if query and query not in tokens:
+            tokens.append(query)
+        query_html = quote(" ".join(tokens))
+    else:
+        query_html = quote(query)
 
     filters_query = ""
 
@@ -206,14 +210,13 @@ def search_books(query: str, filters: SearchFilters) -> List[BookInfo]:
         # Network/mirror exhaustion path bubbles up so API can notify clients
         raise SearchUnavailable("Unable to reach download source. Network restricted or mirrors are blocked.")
 
-    if "No files found." in html:
-        logger.info(f"No books found for query: {query}")
-        return []
-
     soup = BeautifulSoup(html, "html.parser")
     tbody: Tag | NavigableString | None = soup.find("table")
 
     if not tbody:
+        if "No files found." in html:
+            logger.info(f"No books found for query: {query}")
+            return []
         logger.warning(f"No results table found for query: {query}")
         raise Exception("No books found. Please try another query.")
 
@@ -709,10 +712,12 @@ def _extract_libgen_download_url(link: str, cancel_flag: Optional[Event] = None)
     base_url = "/".join(link.split("/")[:3])
     logger.debug(f"Libgen fast: trying {link}")
 
+    # libgen.li's ads.php returns an empty 200 body without a same-origin Referer.
+    headers = {**downloader.DOWNLOAD_HEADERS, "Referer": f"{base_url}/"}
     try:
         response = requests.get(
             link,
-            headers=downloader.DOWNLOAD_HEADERS,
+            headers=headers,
             timeout=(5, 10),
             allow_redirects=True,
             proxies=network.get_proxies(link),
@@ -903,9 +908,27 @@ def _get_download_url(
         url = _extract_slow_download_url(soup, link, title, cancel_flag, status_callback, sel, source_context)
 
     else:
-        get_btn = soup.find("a", string="GET") or soup.find("a", string="Download")
+        # Welib answers /md5/<md5> with a search when it lacks the file; only take a link
+        # referencing our requested md5 so we never download an unrelated first result.
+        md5_match = re.search(r"/md5/([0-9a-f]{32})(?:/|$)", urlparse(link).path, re.IGNORECASE)
+        req_md5 = md5_match.group(1).lower() if md5_match else None
+
+        def _find_anchor(text: str) -> Optional[Tag]:
+            for a in soup.find_all("a", href=True):
+                if (a.get_text(strip=True) or "").lower() != text.lower():
+                    continue
+                href = str(a.get("href", ""))
+                if req_md5 and req_md5 not in href.lower():
+                    continue
+                return a
+            return None
+
+        get_btn = _find_anchor("GET") or _find_anchor("Download")
         if get_btn:
             url = get_btn.get("href", "")
+        elif req_md5:
+            logger.info(f"No download link for md5 {req_md5} on {link}")
+            url = ""
         else:
             logger.warning(f"Unknown source type, couldn't find download link: {link}")
             url = ""

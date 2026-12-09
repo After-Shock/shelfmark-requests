@@ -647,6 +647,28 @@ def _process_single_download(task_id: str, cancel_flag: Event) -> None:
         if ws_manager:
             ws_manager.broadcast_status_update(queue_status())
 
+_COORDINATOR_ERROR_RETRY_DELAY = 1.0
+_COORDINATOR_ERROR_MAX_DELAY = 30.0
+
+
+def _find_stalled_tasks(task_ids: List[str], now: float) -> List[str]:
+    """Return task IDs with no activity inside STALL_TIMEOUT (holds _progress_lock briefly)."""
+    stalled: List[str] = []
+    with _progress_lock:
+        for task_id in task_ids:
+            last_active = _last_activity.get(task_id, now)
+            if now - last_active > STALL_TIMEOUT:
+                stalled.append(task_id)
+    return stalled
+
+
+def _cancel_stalled_task(task_id: str) -> None:
+    """Cancel a stalled download without holding _progress_lock."""
+    logger.warning(f"Download stalled for {task_id}, cancelling")
+    book_queue.update_status_message(task_id, f"Download stalled (no activity for {STALL_TIMEOUT}s)")
+    book_queue.cancel_download(task_id)
+
+
 def concurrent_download_loop() -> None:
     """Main download coordinator using ThreadPoolExecutor for concurrent downloads."""
     max_workers = config.MAX_CONCURRENT_DOWNLOADS
@@ -655,72 +677,91 @@ def concurrent_download_loop() -> None:
     with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="Download") as executor:
         active_futures: Dict[Future, str] = {}  # Track active download futures
         stalled_tasks: set[str] = set()  # Track tasks already cancelled due to stall
+        consecutive_errors = 0
 
         while True:
-            # Clean up completed futures
-            completed_futures = [f for f in active_futures if f.done()]
-            for future in completed_futures:
-                task_id = active_futures.pop(future)
-                stalled_tasks.discard(task_id)
-                try:
-                    future.result()  # This will raise any exceptions from the worker
-                except Exception as e:
-                    logger.error_trace(f"Future exception for {task_id}: {e}")
+            try:
+                # Clean up completed futures
+                completed_futures = [f for f in active_futures if f.done()]
+                for future in completed_futures:
+                    task_id = active_futures.pop(future)
+                    stalled_tasks.discard(task_id)
+                    try:
+                        future.result()  # This will raise any exceptions from the worker
+                    except Exception as e:
+                        logger.error_trace(f"Future exception for {task_id}: {e}")
 
-            # Check for stalled downloads (no activity in STALL_TIMEOUT seconds)
-            current_time = time.time()
-            with _progress_lock:
-                for future, task_id in list(active_futures.items()):
-                    if task_id in stalled_tasks:
-                        continue
-                    last_active = _last_activity.get(task_id, current_time)
-                    if current_time - last_active > STALL_TIMEOUT:
-                        logger.warning(f"Download stalled for {task_id}, cancelling")
-                        book_queue.update_status_message(task_id, f"Download stalled (no activity for {STALL_TIMEOUT}s)")
-                        book_queue.cancel_download(task_id)
-                        stalled_tasks.add(task_id)
+                # Check for stalled downloads (release _progress_lock before calling into book_queue)
+                current_time = time.time()
+                candidates = [
+                    task_id
+                    for task_id in list(active_futures.values())
+                    if task_id not in stalled_tasks
+                ]
+                for task_id in _find_stalled_tasks(candidates, current_time):
+                    _cancel_stalled_task(task_id)
+                    stalled_tasks.add(task_id)
 
-            # Start new downloads if we have capacity
-            while len(active_futures) < max_workers:
-                next_download = book_queue.get_next()
-                if not next_download:
-                    break
+                # Start new downloads if we have capacity
+                while len(active_futures) < max_workers:
+                    next_download = book_queue.get_next()
+                    if not next_download:
+                        break
 
-                # Stagger concurrent downloads to avoid rate limiting on shared download servers
-                # Only delay if other downloads are already active
-                if active_futures:
-                    stagger_delay = random.uniform(2, 5)
-                    logger.debug(f"Staggering download start by {stagger_delay:.1f}s")
-                    time.sleep(stagger_delay)
+                    # Stagger concurrent downloads to avoid rate limiting on shared download servers
+                    # Only delay if other downloads are already active
+                    if active_futures:
+                        stagger_delay = random.uniform(2, 5)
+                        logger.debug(f"Staggering download start by {stagger_delay:.1f}s")
+                        time.sleep(stagger_delay)
 
-                task_id, cancel_flag = next_download
+                    task_id, cancel_flag = next_download
 
-                # Submit download job to thread pool
-                future = executor.submit(_process_single_download, task_id, cancel_flag)
-                active_futures[future] = task_id
+                    # Submit download job to thread pool
+                    future = executor.submit(_process_single_download, task_id, cancel_flag)
+                    active_futures[future] = task_id
 
-            # Brief sleep to prevent busy waiting
-            time.sleep(config.MAIN_LOOP_SLEEP_TIME)
+                # Brief sleep to prevent busy waiting
+                time.sleep(config.MAIN_LOOP_SLEEP_TIME)
+                consecutive_errors = 0
+            except Exception as e:
+                consecutive_errors += 1
+                logger.error_trace(f"Download coordinator loop error: {e}")
+                time.sleep(
+                    min(
+                        _COORDINATOR_ERROR_RETRY_DELAY * (2 ** min(consecutive_errors - 1, 5)),
+                        _COORDINATOR_ERROR_MAX_DELAY,
+                    )
+                )
+
 
 # Download coordinator thread (started explicitly via start())
 _coordinator_thread: Optional[threading.Thread] = None
+_coordinator_lock = Lock()
 _started = False
+
+
+def coordinator_running() -> bool:
+    """Return True if the download coordinator thread is alive."""
+    with _coordinator_lock:
+        return _coordinator_thread is not None and _coordinator_thread.is_alive()
 
 
 def start() -> None:
     """Start the download coordinator thread. Safe to call multiple times."""
     global _coordinator_thread, _started
 
-    if _started:
-        logger.debug("Download coordinator already started")
-        return
+    with _coordinator_lock:
+        if _started and _coordinator_thread is not None and _coordinator_thread.is_alive():
+            logger.debug("Download coordinator already started")
+            return
 
-    _coordinator_thread = threading.Thread(
-        target=concurrent_download_loop,
-        daemon=True,
-        name="DownloadCoordinator"
-    )
-    _coordinator_thread.start()
-    _started = True
+        _coordinator_thread = threading.Thread(
+            target=concurrent_download_loop,
+            daemon=True,
+            name="DownloadCoordinator"
+        )
+        _coordinator_thread.start()
+        _started = True
 
     logger.info(f"Download coordinator started with {config.MAX_CONCURRENT_DOWNLOADS} concurrent workers")

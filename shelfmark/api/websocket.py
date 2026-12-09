@@ -203,8 +203,10 @@ class WebSocketManager:
             if user_id is not None:
                 room = f"user_{user_id}"
                 with self._rooms_lock:
-                    if room in self._user_rooms:
-                        self.socketio.emit('download_progress', data, to=room)
+                    has_clients = room in self._user_rooms
+                # emit() can synchronously disconnect a client whose cleanup needs _rooms_lock.
+                if has_clients:
+                    self.socketio.emit('download_progress', data, to=room)
             logger.debug(f"Broadcasted progress for book {book_id}: {progress}%")
         except Exception as e:
             logger.error(f"Error broadcasting download progress: {e}")

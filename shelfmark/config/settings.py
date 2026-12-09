@@ -178,6 +178,9 @@ _AUDIOBOOK_FORMAT_OPTIONS = [
     {"value": "m4b", "label": "M4B"},
     {"value": "mp3", "label": "MP3"},
     {"value": "m4a", "label": "M4A"},
+    {"value": "mp4", "label": "MP4"},
+    {"value": "flac", "label": "FLAC"},
+    {"value": "opus", "label": "OPUS"},
     {"value": "zip", "label": "ZIP"},
     {"value": "rar", "label": "RAR"},
 ]

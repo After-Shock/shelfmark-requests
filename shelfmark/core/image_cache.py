@@ -97,6 +97,7 @@ class ImageCacheService:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
         # Load existing index and sync with files on disk (once at startup)
+        self._last_saved = 0.0
         self._load_index()
         self._sync_index_with_files()
 
@@ -181,6 +182,7 @@ class ImageCacheService:
             with open(temp_path, 'w') as f:
                 json.dump(self._index, f)
             temp_path.rename(self.index_path)
+            self._last_saved = time.monotonic()
         except IOError:
             pass
 
@@ -312,9 +314,10 @@ class ImageCacheService:
                 with open(image_path, 'rb') as f:
                     data = f.read()
 
-                # Update accessed time
+                # Update accessed time; flush index at most once every 30s on read hits.
                 entry['accessed_at'] = time.time()
-                self._save_index()
+                if time.monotonic() - self._last_saved >= 30.0:
+                    self._save_index()
 
                 self._hits += 1
                 return data, content_type

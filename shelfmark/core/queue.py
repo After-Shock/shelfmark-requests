@@ -90,35 +90,43 @@ class BookQueue:
         with self._lock:
             self._terminal_status_hook = hook
 
-    def update_status(self, book_id: str, status: QueueStatus) -> None:
-        """Update status of a book in the queue."""
+    def _apply_status_locked(
+        self, book_id: str, status: QueueStatus
+    ) -> Tuple[Optional[Callable[[str, QueueStatus, DownloadTask], None]], Optional[DownloadTask]]:
+        """Apply a status change under self._lock; returns terminal hook to invoke after unlock."""
         hook: Optional[Callable[[str, QueueStatus, DownloadTask], None]] = None
         hook_task: Optional[DownloadTask] = None
+        previous_status = self._status.get(book_id)
+        self._update_status(book_id, status)
+
+        terminal_statuses = {
+            QueueStatus.COMPLETE,
+            QueueStatus.AVAILABLE,
+            QueueStatus.ERROR,
+            QueueStatus.DONE,
+            QueueStatus.CANCELLED,
+        }
+        if (
+            status in terminal_statuses
+            and previous_status != status
+            and self._terminal_status_hook is not None
+        ):
+            current_task = self._task_data.get(book_id)
+            if current_task is not None:
+                hook = self._terminal_status_hook
+                hook_task = current_task
+
+        # Clean up active download tracking when finished
+        if status in terminal_statuses:
+            self._active_downloads.pop(book_id, None)
+            self._cancel_flags.pop(book_id, None)
+
+        return hook, hook_task
+
+    def update_status(self, book_id: str, status: QueueStatus) -> None:
+        """Update status of a book in the queue."""
         with self._lock:
-            previous_status = self._status.get(book_id)
-            self._update_status(book_id, status)
-
-            terminal_statuses = {
-                QueueStatus.COMPLETE,
-                QueueStatus.AVAILABLE,
-                QueueStatus.ERROR,
-                QueueStatus.DONE,
-                QueueStatus.CANCELLED,
-            }
-            if (
-                status in terminal_statuses
-                and previous_status != status
-                and self._terminal_status_hook is not None
-            ):
-                current_task = self._task_data.get(book_id)
-                if current_task is not None:
-                    hook = self._terminal_status_hook
-                    hook_task = current_task
-
-            # Clean up active download tracking when finished
-            if status in [QueueStatus.COMPLETE, QueueStatus.AVAILABLE, QueueStatus.ERROR, QueueStatus.DONE, QueueStatus.CANCELLED]:
-                self._active_downloads.pop(book_id, None)
-                self._cancel_flags.pop(book_id, None)
+            hook, hook_task = self._apply_status_locked(book_id, status)
 
         if hook is not None and hook_task is not None:
             hook(book_id, status, hook_task)
@@ -191,15 +199,12 @@ class BookQueue:
             return sorted(queue_items, key=lambda x: (x['priority'], x['added_time']))
 
     def cancel_download(self, task_id: str) -> bool:
-        """Cancel a download or clear a completed/errored item."""
+        """Cancel a download or clear a completed/errored item atomically."""
+        hook: Optional[Callable[[str, QueueStatus, DownloadTask], None]] = None
+        hook_task: Optional[DownloadTask] = None
         with self._lock:
             current_status = self._status.get(task_id)
 
-            # Allow cancellation during any active state
-            if current_status in [QueueStatus.RESOLVING, QueueStatus.LOCATING, QueueStatus.DOWNLOADING]:
-                # Signal active download to stop
-                if task_id in self._cancel_flags:
-                    self._cancel_flags[task_id].set()
             if current_status in [QueueStatus.COMPLETE, QueueStatus.DONE, QueueStatus.AVAILABLE, QueueStatus.ERROR, QueueStatus.CANCELLED]:
                 # Clear completed/errored/cancelled items from tracking
                 self._status.pop(task_id, None)
@@ -209,11 +214,16 @@ class BookQueue:
                 self._active_downloads.pop(task_id, None)
                 return True
 
-        if current_status in [QueueStatus.RESOLVING, QueueStatus.LOCATING, QueueStatus.DOWNLOADING, QueueStatus.QUEUED]:
-            self.update_status(task_id, QueueStatus.CANCELLED)
-            return True
+            if current_status in [QueueStatus.RESOLVING, QueueStatus.LOCATING, QueueStatus.DOWNLOADING, QueueStatus.QUEUED]:
+                if current_status != QueueStatus.QUEUED and task_id in self._cancel_flags:
+                    self._cancel_flags[task_id].set()
+                hook, hook_task = self._apply_status_locked(task_id, QueueStatus.CANCELLED)
+            else:
+                return False
 
-        return False
+        if hook is not None and hook_task is not None:
+            hook(task_id, QueueStatus.CANCELLED, hook_task)
+        return True
 
     def set_priority(self, task_id: str, new_priority: int) -> bool:
         """Change the priority of a queued task (lower = higher priority)."""
