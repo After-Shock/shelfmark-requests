@@ -25,69 +25,6 @@ CREATE TABLE IF NOT EXISTS users (
     created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE IF NOT EXISTS user_settings (
-    user_id       INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    settings_json TEXT NOT NULL DEFAULT '{}'
-);
-
-CREATE TABLE IF NOT EXISTS download_requests (
-    id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    status         TEXT NOT NULL DEFAULT 'pending',
-    delivery_state TEXT NOT NULL DEFAULT 'none',
-    source_hint    TEXT,
-    content_type   TEXT NOT NULL,
-    request_level  TEXT NOT NULL,
-    policy_mode    TEXT NOT NULL,
-    book_data      TEXT NOT NULL,
-    release_data   TEXT,
-    note           TEXT,
-    admin_note     TEXT,
-    reviewed_by    INTEGER REFERENCES users(id),
-    created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    reviewed_at    TIMESTAMP,
-    delivery_updated_at TIMESTAMP
-);
-
-CREATE INDEX IF NOT EXISTS idx_download_requests_user_status_created_at
-ON download_requests (user_id, status, created_at DESC);
-
-CREATE INDEX IF NOT EXISTS idx_download_requests_status_created_at
-ON download_requests (status, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS activity_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-    item_type TEXT NOT NULL,
-    item_key TEXT NOT NULL,
-    request_id INTEGER,
-    source_id TEXT,
-    origin TEXT NOT NULL,
-    final_status TEXT NOT NULL,
-    snapshot_json TEXT NOT NULL,
-    terminal_at TIMESTAMP NOT NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX IF NOT EXISTS idx_activity_log_user_terminal
-ON activity_log (user_id, terminal_at DESC);
-
-CREATE INDEX IF NOT EXISTS idx_activity_log_lookup
-ON activity_log (user_id, item_type, item_key, id DESC);
-
-CREATE TABLE IF NOT EXISTS activity_dismissals (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    item_type TEXT NOT NULL,
-    item_key TEXT NOT NULL,
-    activity_log_id INTEGER REFERENCES activity_log(id) ON DELETE SET NULL,
-    dismissed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(user_id, item_type, item_key)
-);
-
-CREATE INDEX IF NOT EXISTS idx_activity_dismissals_user_dismissed_at
-ON activity_dismissals (user_id, dismissed_at DESC);
-
 CREATE TABLE IF NOT EXISTS invite_codes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     code TEXT UNIQUE NOT NULL,
@@ -182,8 +119,6 @@ class UserDB:
                 conn.executescript(_CREATE_TABLES_SQL)
                 self._migrate_auth_source_column(conn)
                 self._migrate_requests_last_viewed_column(conn)
-                self._migrate_request_delivery_columns(conn)
-                self._migrate_activity_tables(conn)
                 self._migrate_invite_tables(conn)
                 self._migrate_password_reset_tables(conn)
                 self._migrate_provisioned_services_column(conn)
@@ -252,93 +187,6 @@ class UserDB:
         column_names = {str(col["name"]) for col in columns}
         if "requests_last_viewed_at" not in column_names:
             conn.execute("ALTER TABLE users ADD COLUMN requests_last_viewed_at TIMESTAMP")
-
-    def _migrate_request_delivery_columns(self, conn: sqlite3.Connection) -> None:
-        """Ensure request delivery-state columns exist and backfill historical rows."""
-        columns = conn.execute("PRAGMA table_info(download_requests)").fetchall()
-        column_names = {str(col["name"]) for col in columns}
-
-        if "delivery_state" not in column_names:
-            conn.execute(
-                "ALTER TABLE download_requests ADD COLUMN delivery_state TEXT NOT NULL DEFAULT 'none'"
-            )
-        if "delivery_updated_at" not in column_names:
-            conn.execute("ALTER TABLE download_requests ADD COLUMN delivery_updated_at TIMESTAMP")
-        if "last_failure_reason" not in column_names:
-            conn.execute("ALTER TABLE download_requests ADD COLUMN last_failure_reason TEXT")
-
-        conn.execute(
-            """
-            UPDATE download_requests
-            SET delivery_state = 'unknown'
-            WHERE status = 'fulfilled' AND (delivery_state IS NULL OR TRIM(delivery_state) = '' OR delivery_state = 'none')
-            """
-        )
-        conn.execute(
-            """
-            UPDATE download_requests
-            SET delivery_state = 'none'
-            WHERE status != 'fulfilled' AND (delivery_state IS NULL OR TRIM(delivery_state) = '')
-            """
-        )
-        conn.execute(
-            """
-            UPDATE download_requests
-            SET delivery_updated_at = COALESCE(delivery_updated_at, reviewed_at, created_at)
-            WHERE delivery_state != 'none' AND delivery_updated_at IS NULL
-            """
-        )
-        conn.execute(
-            """
-            UPDATE download_requests
-            SET delivery_state = 'complete'
-            WHERE delivery_state = 'cleared'
-            """
-        )
-
-    def _migrate_activity_tables(self, conn: sqlite3.Connection) -> None:
-        """Ensure activity log and dismissal tables exist with current columns/indexes."""
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS activity_log (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-                item_type TEXT NOT NULL,
-                item_key TEXT NOT NULL,
-                request_id INTEGER,
-                source_id TEXT,
-                origin TEXT NOT NULL,
-                final_status TEXT NOT NULL,
-                snapshot_json TEXT NOT NULL,
-                terminal_at TIMESTAMP NOT NULL,
-                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_activity_log_user_terminal
-            ON activity_log (user_id, terminal_at DESC);
-
-            CREATE INDEX IF NOT EXISTS idx_activity_log_lookup
-            ON activity_log (user_id, item_type, item_key, id DESC);
-
-            CREATE TABLE IF NOT EXISTS activity_dismissals (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                item_type TEXT NOT NULL,
-                item_key TEXT NOT NULL,
-                activity_log_id INTEGER REFERENCES activity_log(id) ON DELETE SET NULL,
-                dismissed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(user_id, item_type, item_key)
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_activity_dismissals_user_dismissed_at
-            ON activity_dismissals (user_id, dismissed_at DESC);
-            """
-        )
-
-        dismissal_columns = conn.execute("PRAGMA table_info(activity_dismissals)").fetchall()
-        dismissal_column_names = {str(col["name"]) for col in dismissal_columns}
-        if "activity_log_id" not in dismissal_column_names:
-            conn.execute("ALTER TABLE activity_dismissals ADD COLUMN activity_log_id INTEGER")
 
     def _migrate_invite_tables(self, conn: sqlite3.Connection) -> None:
         """Ensure invite-code table exists."""
@@ -676,11 +524,15 @@ class UserDB:
                 conn.close()
 
     def delete_user(self, user_id: int) -> None:
-        """Delete a user and their settings."""
+        """Delete a user."""
         with self._lock:
             conn = self._connect()
             try:
-                conn.execute("UPDATE download_requests SET reviewed_by = NULL WHERE reviewed_by = ?", (user_id,))
+                # Preserve safe FK cleanup on legacy prod DBs that still have the old download_requests table.
+                try:
+                    conn.execute("UPDATE download_requests SET reviewed_by = NULL WHERE reviewed_by = ?", (user_id,))
+                except sqlite3.OperationalError:
+                    pass
                 conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
                 conn.commit()
             finally:
@@ -696,17 +548,8 @@ class UserDB:
             conn.close()
 
     def get_user_settings(self, user_id: int) -> Dict[str, Any]:
-        """Get per-user settings. Returns empty dict if none set."""
-        conn = self._connect()
-        try:
-            row = conn.execute(
-                "SELECT settings_json FROM user_settings WHERE user_id = ?", (user_id,)
-            ).fetchone()
-            if row:
-                return json.loads(row["settings_json"])
-            return {}
-        finally:
-            conn.close()
+        """Legacy no-op kept for backwards compatibility."""
+        return {}
 
     def reset_request_limits(self, user_id: Optional[int] = None) -> None:
         """Start the weekly request count over now, for one user or everyone."""
@@ -748,32 +591,6 @@ class UserDB:
                 conn.execute(
                     "UPDATE users SET requests_last_viewed_at = CURRENT_TIMESTAMP WHERE id = ?",
                     (user_id,),
-                )
-                conn.commit()
-            finally:
-                conn.close()
-
-    def set_user_settings(self, user_id: int, settings: Dict[str, Any]) -> None:
-        """Merge settings into user's existing settings."""
-        with self._lock:
-            conn = self._connect()
-            try:
-                existing = {}
-                row = conn.execute(
-                    "SELECT settings_json FROM user_settings WHERE user_id = ?", (user_id,)
-                ).fetchone()
-                if row:
-                    existing = json.loads(row["settings_json"])
-
-                existing.update(settings)
-                # Remove keys set to None (meaning "clear this override")
-                existing = {k: v for k, v in existing.items() if v is not None}
-                settings_json = json.dumps(existing)
-
-                conn.execute(
-                    """INSERT INTO user_settings (user_id, settings_json) VALUES (?, ?)
-                       ON CONFLICT(user_id) DO UPDATE SET settings_json = ?""",
-                    (user_id, settings_json, settings_json),
                 )
                 conn.commit()
             finally:

@@ -312,8 +312,8 @@ def _notify_admin(
         logger.warning(f"Admin '{event}' notification failed for request #{req.get('id')}: {e}")
 
 
-def _send_discord_new_request(req: dict, user_db: UserDB, deleted: bool = False) -> None:
-    """Send Discord embed notification on new request, or its deletion by the user (best-effort)."""
+def _send_discord_new_request(req: dict, user_db: UserDB) -> None:
+    """Send Discord embed notification on new request (best-effort)."""
     try:
         from shelfmark.core.discord_notifications import send_discord_new_request
         requester = req.get("requester_username")
@@ -330,7 +330,6 @@ def _send_discord_new_request(req: dict, user_db: UserDB, deleted: bool = False)
             content_type=req.get("content_type", "ebook"),
             cover_url=req.get("cover_url"),
             prefer_alternate_version=bool(req.get("prefer_alternate_version", False)),
-            deleted=deleted,
         )
     except Exception as e:
         logger.warning(f"Discord new-request notification failed for #{req.get('id')}: {e}")
@@ -705,9 +704,6 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
             # Owner permanently deleting their own request.
             promoted = request_db.delete_user_request(request_id, req["user_id"])
             logger.info(f"Request #{request_id} permanently deleted by owner")
-            # Discord announced this request, so tell it the request is gone.
-            if not is_admin and req["status"] in _ACTIVE_GROUP_STATUSES:
-                _send_discord_new_request(req, user_db, deleted=True)
             _broadcast_request_update({"id": request_id, "deleted": True})
             if promoted:
                 _broadcast_request_update(promoted)
@@ -1015,7 +1011,6 @@ def _queue_next_release(request_db: RequestDB, request_id: int) -> bool:
             release_data, priority=0,
             user_id=state["admin_user_id"],
             username=state["admin_username"],
-            user_overrides=state["user_overrides"],
         )
         if not remaining:
             _release_retries.pop(request_id, None)
@@ -1485,12 +1480,9 @@ def _auto_download_request(
                 (i for i in (req.get("isbn_13"), req.get("isbn_10")) if i and i not in edition_isbns), None
             )
 
-        user_overrides = user_db.get_user_settings(admin_user_id) if admin_user_id else {}
-
         with _retry_lock:
             _release_retries[request_id] = {
                 "candidates": candidates,
-                "user_overrides": user_overrides,
                 "admin_user_id": admin_user_id,
                 "admin_username": admin_username,
                 "user_db": user_db,

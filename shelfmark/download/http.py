@@ -16,7 +16,7 @@ from tqdm import tqdm
 from shelfmark.bypass import BypassCancelledError
 from shelfmark.core.config import config as app_config
 from shelfmark.core.logger import setup_logger
-from shelfmark.core.request_helpers import coerce_bool, normalize_positive_int
+from shelfmark.core.utils import coerce_bool, normalize_positive_int
 from shelfmark.download import network
 from shelfmark.download.network import get_proxies, get_ssl_verify
 

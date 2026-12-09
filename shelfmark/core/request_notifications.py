@@ -6,10 +6,11 @@ the email output settings.
 """
 
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid, parseaddr
+from email.utils import formatdate, make_msgid
 from typing import Optional
 
 from shelfmark.core.logger import setup_logger
+from shelfmark.core.smtp import get_smtp_config, msgid_domain, send_email_message
 
 logger = setup_logger(__name__)
 
@@ -33,25 +34,8 @@ def _is_notification_enabled() -> bool:
 
 
 def _get_smtp_config():
-    """Build SMTP config from existing email settings, or None if not configured."""
-    try:
-        import shelfmark.core.config as core_config
-        from shelfmark.download.outputs.email import build_email_smtp_config
-
-        settings = {
-            "EMAIL_SMTP_HOST": core_config.config.get("EMAIL_SMTP_HOST", ""),
-            "EMAIL_SMTP_PORT": core_config.config.get("EMAIL_SMTP_PORT", 587),
-            "EMAIL_SMTP_SECURITY": core_config.config.get("EMAIL_SMTP_SECURITY", "starttls"),
-            "EMAIL_SMTP_USERNAME": core_config.config.get("EMAIL_SMTP_USERNAME", ""),
-            "EMAIL_SMTP_PASSWORD": core_config.config.get("EMAIL_SMTP_PASSWORD", ""),
-            "EMAIL_FROM": core_config.config.get("EMAIL_FROM", ""),
-            "EMAIL_SMTP_TIMEOUT_SECONDS": core_config.config.get("EMAIL_SMTP_TIMEOUT_SECONDS", 60),
-            "EMAIL_ALLOW_UNVERIFIED_TLS": core_config.config.get("EMAIL_ALLOW_UNVERIFIED_TLS", False),
-        }
-        return build_email_smtp_config(settings)
-    except Exception as e:
-        logger.debug(f"SMTP config not available for notifications: {e}")
-        return None
+    """Build SMTP config from email settings, or None if not configured."""
+    return get_smtp_config()
 
 
 def send_request_notification(
@@ -99,21 +83,12 @@ def send_request_notification(
     body_lines.extend(["", "— Shelfmark"])
 
     try:
-        from shelfmark.download.outputs.email import send_email_message
-
         msg = EmailMessage()
         msg["From"] = smtp_config.from_addr
         msg["To"] = user_email
         msg["Subject"] = subject
         msg["Date"] = formatdate(localtime=True)
-
-        domain = "shelfmark.local"
-        try:
-            from_email = parseaddr(smtp_config.from_addr)[1]
-            domain = (from_email.partition("@")[2] or "").strip().rstrip(">") or domain
-        except Exception:
-            pass
-        msg["Message-ID"] = make_msgid(domain=domain)
+        msg["Message-ID"] = make_msgid(domain=msgid_domain(smtp_config.from_addr))
 
         msg.set_content("\n".join(body_lines))
 

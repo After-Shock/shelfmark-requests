@@ -397,8 +397,6 @@ def get_source_display_name(name: str) -> str:
 # These must be imported AFTER the base classes and registry are defined
 from shelfmark.release_sources import direct_download  # noqa: F401, E402
 from shelfmark.release_sources import prowlarr  # noqa: F401, E402
-from shelfmark.release_sources import irc  # noqa: F401, E402
-from shelfmark.release_sources import annasarchive  # noqa: F401, E402
 from shelfmark.release_sources import audiobookbay  # noqa: F401, E402
 from shelfmark.release_sources import libgen  # noqa: F401, E402
 from shelfmark.release_sources import zlib  # noqa: F401, E402

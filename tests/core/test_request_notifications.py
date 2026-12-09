@@ -8,7 +8,7 @@ def test_send_request_notification_supports_activated_status():
     smtp_config = SimpleNamespace(from_addr="Shelfmark <noreply@example.com>")
     with patch("shelfmark.core.request_notifications._is_notification_enabled", return_value=True), \
          patch("shelfmark.core.request_notifications._get_smtp_config", return_value=smtp_config), \
-         patch("shelfmark.download.outputs.email.send_email_message") as mock_send:
+         patch("shelfmark.core.request_notifications.send_email_message") as mock_send:
         result = send_request_notification(
             user_email="reader@example.com",
             request_title="Future Book",

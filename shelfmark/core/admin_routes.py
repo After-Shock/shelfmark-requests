@@ -24,7 +24,6 @@ from shelfmark.core.auth_modes import (
     has_local_password_admin,
     normalize_auth_source,
 )
-from shelfmark.core.cwa_user_sync import sync_cwa_users_from_rows
 from shelfmark.core.logger import setup_logger
 from shelfmark.core import request_quota
 from shelfmark.core.settings_registry import load_config_file, update_settings
@@ -137,24 +136,6 @@ def _serialize_user(
         security_config=security_config,
     )
     return payload
-
-
-def _sync_all_cwa_users(user_db: UserDB) -> dict[str, int]:
-    """Sync all users from the Calibre-Web database into users.db."""
-    if not CWA_DB_PATH or not CWA_DB_PATH.exists():
-        raise FileNotFoundError("Calibre-Web database is not available")
-
-    db_path = os.fspath(CWA_DB_PATH)
-    db_uri = f"file:{db_path}?mode=ro&immutable=1"
-    conn = sqlite3.connect(db_uri, uri=True)
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT name, role, email FROM user")
-        rows = cur.fetchall()
-    finally:
-        conn.close()
-
-    return sync_cwa_users_from_rows(user_db, rows)
 
 
 def _parse_request_limit(value: Any) -> int:
@@ -585,52 +566,6 @@ def register_admin_routes(app: Flask, user_db: UserDB, request_db: RequestDB | N
             result["warnings"] = password_warnings
         logger.info(f"Admin updated user {user_id}")
         return jsonify(result)
-
-    @app.route("/api/admin/users/sync-cwa", methods=["POST"])
-    @_require_admin
-    def admin_sync_cwa_users():
-        """Manually sync users from Calibre-Web into users.db."""
-        auth_mode = _get_auth_mode()
-        if auth_mode != AUTH_SOURCE_CWA:
-            return jsonify({
-                "error": "CWA sync is only available when CWA authentication is enabled",
-            }), 400
-
-        try:
-            summary = _sync_all_cwa_users(user_db)
-        except FileNotFoundError:
-            return jsonify({
-                "error": "Calibre-Web database is not available",
-                "message": "Verify app.db is mounted and readable at /auth/app.db.",
-            }), 503
-        except Exception as exc:
-            logger.error(f"Failed to sync CWA users: {exc}")
-            return jsonify({
-                "error": "Failed to sync users from Calibre-Web",
-            }), 500
-
-        message = (
-            f"Synced {summary['total']} CWA users "
-            f"({summary['created']} created, {summary['updated']} updated, "
-            f"{summary.get('deleted', 0)} deleted)."
-        )
-        logger.info(message)
-        return jsonify({
-            "success": True,
-            "message": message,
-            **summary,
-        })
-
-    @app.route("/api/admin/download-defaults", methods=["GET"])
-    @_require_admin
-    def admin_download_defaults():
-        """OIDC role settings the user editor needs (name kept for the frontend)."""
-        security_config = load_config_file("security")
-        return jsonify({
-            "OIDC_ADMIN_GROUP": security_config.get("OIDC_ADMIN_GROUP", ""),
-            "OIDC_USE_ADMIN_GROUP": security_config.get("OIDC_USE_ADMIN_GROUP", True),
-            "OIDC_AUTO_PROVISION": security_config.get("OIDC_AUTO_PROVISION", True),
-        })
 
     @app.route("/api/admin/users/<int:user_id>", methods=["DELETE"])
     @_require_admin

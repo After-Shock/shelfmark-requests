@@ -21,8 +21,8 @@ from shelfmark.download import orchestrator as backend
 from shelfmark.release_sources.direct_download import SearchUnavailable
 from shelfmark.config.settings import _SUPPORTED_BOOK_LANGUAGE
 from shelfmark.config.env import (
-    BUILD_VERSION, CONFIG_DIR, CWA_DB_PATH, DEBUG, HIDE_LOCAL_AUTH,
-    FLASK_HOST, FLASK_PORT, OIDC_AUTO_REDIRECT, RELEASE_VERSION,
+    BUILD_VERSION, CONFIG_DIR, CWA_DB_PATH, DEBUG,
+    FLASK_HOST, FLASK_PORT, RELEASE_VERSION,
     _is_config_dir_writable,
 )
 from shelfmark.core.config import config as app_config
@@ -36,14 +36,11 @@ from shelfmark.core.auth_modes import (
     is_settings_or_onboarding_path,
     requires_admin_for_settings_access,
 )
-from shelfmark.core.cwa_user_sync import upsert_cwa_user
-from shelfmark.core.external_user_linking import upsert_external_user
 from shelfmark.core.content_types import (
     get_source_content_type_capabilities,
     normalize_content_type,
     normalize_source,
 )
-from shelfmark.core.notifications import NotificationContext, NotificationEvent, notify_admin, notify_user
 from shelfmark.core.utils import is_safe_remote_http_url, normalize_base_path
 from shelfmark.api.websocket import ws_manager
 
@@ -117,7 +114,6 @@ try:
     user_db = UserDB(_user_db_path)
     user_db.initialize()
     import shelfmark.config.users_settings as _  # noqa: F401 - registers users tab
-    from shelfmark.core.oidc_routes import register_oidc_routes
     from shelfmark.core.admin_routes import register_admin_routes
     from shelfmark.core.self_user_routes import register_self_user_routes
     # Custom request layer (our fork addition)
@@ -126,7 +122,6 @@ try:
     from shelfmark.core.request_routes import _broadcast_request_update, register_request_routes
     request_db = RequestDB(_user_db_path)
     request_db.initialize()
-    register_oidc_routes(app, user_db)
     register_admin_routes(app, user_db, request_db)
     register_self_user_routes(app, user_db)
     register_request_routes(app, request_db, user_db)
@@ -157,9 +152,7 @@ try:
             daemon=True,
             name="prerelease-request-loop",
         ).start()
-    from shelfmark.core.abs_routes import register_abs_routes
     from shelfmark.core.audiobookshelf import abs_client
-    register_abs_routes(app)
     abs_client.start_background_refresh()
 except (sqlite3.OperationalError, OSError) as e:
     logger.warning(
@@ -398,108 +391,6 @@ app.config.update(
 logger.info(f"Session cookie secure setting: {SESSION_COOKIE_SECURE} (from env: {SESSION_COOKIE_SECURE_ENV})")
 logger.info(f"Session cookie name: {SESSION_COOKIE_NAME}")
 
-@app.before_request
-def proxy_auth_middleware():
-    """
-    Middleware to handle proxy authentication.
-    
-    When AUTH_METHOD is set to "proxy", this middleware automatically
-    authenticates users based on headers set by the reverse proxy.
-    """
-    auth_mode = get_auth_mode()
-    
-    # Only run for proxy auth mode
-    if auth_mode != "proxy":
-        return None
-    
-    # Skip for public endpoints that don't need auth
-    if request.path == '/api/health':
-        return None
-
-    from shelfmark.core.settings_registry import load_config_file
-
-    def get_proxy_header(header_name: str) -> str | None:
-        """Resolve proxy auth values from headers with WSGI env fallbacks."""
-        value = request.headers.get(header_name)
-        if value:
-            return value
-
-        env_key = f"HTTP_{header_name.upper().replace('-', '_')}"
-        value = request.environ.get(env_key)
-        if value:
-            return value
-
-        # Some proxies set authenticated username in REMOTE_USER (not as a header).
-        if header_name.lower().replace("_", "-") == "remote-user":
-            return request.environ.get("REMOTE_USER")
-
-        return None
-
-    try:
-        security_config = load_config_file("security")
-        user_header = security_config.get("PROXY_AUTH_USER_HEADER", "X-Auth-User")
-
-        # Extract username from proxy header
-        username = get_proxy_header(user_header)
-
-        if not username:
-            if request.path.startswith('/api/auth/'):
-                return None
-
-            logger.warning(f"Proxy auth enabled but no username found in header '{user_header}'")
-            return jsonify({"error": "Authentication required. Proxy header not set."}), 401
-        
-        # Resolve admin role for proxy sessions.
-        # If an admin group is configured, derive from groups header.
-        # Otherwise preserve an existing DB role and default new users to
-        # non-admin until the operator explicitly grants access.
-        admin_group_header = security_config.get("PROXY_AUTH_ADMIN_GROUP_HEADER", "X-Auth-Groups")
-        admin_group_name = str(security_config.get("PROXY_AUTH_ADMIN_GROUP_NAME", "") or "").strip()
-        is_admin = False
-
-        if admin_group_name:
-            groups_header = get_proxy_header(admin_group_header) or ""
-            user_groups_delimiter = "," if "," in groups_header else "|"
-            user_groups = [g.strip() for g in groups_header.split(user_groups_delimiter) if g.strip()]
-            is_admin = admin_group_name in user_groups
-        elif user_db is not None:
-            existing_db_user = user_db.get_user(username=username)
-            if existing_db_user:
-                is_admin = existing_db_user.get("role") == "admin"
-        
-        # Create or update session
-        previous_username = session.get('user_id')
-        if previous_username and previous_username != username:
-            # Header identity changed mid-session; force reprovision for the new user.
-            session.pop('db_user_id', None)
-
-        session['user_id'] = username
-        session['is_admin'] = is_admin
-
-        # Provision proxy-authenticated users into users.db for multi-user features.
-        if user_db is not None and 'db_user_id' not in session:
-            role = "admin" if is_admin else "user"
-            db_user, _ = upsert_external_user(
-                user_db,
-                auth_source="proxy",
-                username=username,
-                role=role,
-                collision_strategy="takeover",
-                context="proxy_request",
-            )
-            if db_user is None:
-                raise RuntimeError("Unexpected proxy user sync result: no user returned")
-
-            session['db_user_id'] = db_user["id"]
-
-        session.permanent = False
-
-        return None
-        
-    except Exception as e:
-        logger.error(f"Proxy auth middleware error: {e}")
-        return jsonify({"error": "Authentication error"}), 500
-
 def login_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
@@ -508,11 +399,6 @@ def login_required(f):
         # If no authentication is configured, allow access
         if auth_mode == "none":
             return f(*args, **kwargs)
-
-        # If CWA mode and database disappeared after startup, return error
-        if auth_mode == "cwa" and CWA_DB_PATH and not CWA_DB_PATH.exists():
-            logger.error(f"CWA database at {CWA_DB_PATH} is no longer accessible")
-            return jsonify({"error": "Internal Server Error"}), 500
 
         # Check if user has a valid session
         if 'user_id' not in session:
@@ -822,8 +708,6 @@ def api_config() -> Union[Response, Tuple[Response, int]]:
             get_provider_default_sort,
         )
         from shelfmark.config.env import _is_config_dir_writable
-        from shelfmark.core.onboarding import is_onboarding_complete as _get_onboarding_complete
-
         config = {
             "calibre_web_url": app_config.get("CALIBRE_WEB_URL", ""),
             "audiobook_library_url": app_config.get("AUDIOBOOK_LIBRARY_URL", ""),
@@ -838,11 +722,11 @@ def api_config() -> Union[Response, Tuple[Response, int]]:
             "metadata_sort_options": get_provider_sort_options(),
             "metadata_search_fields": get_provider_search_fields(),
             "default_release_source": app_config.get("DEFAULT_RELEASE_SOURCE", "direct_download"),
-            "books_output_mode": app_config.get("BOOKS_OUTPUT_MODE", "folder"),
+            "books_output_mode": "folder",
             "auto_open_downloads_sidebar": app_config.get("AUTO_OPEN_DOWNLOADS_SIDEBAR", True),
             "download_to_browser": app_config.get("DOWNLOAD_TO_BROWSER", False),
             "settings_enabled": _is_config_dir_writable(),
-            "onboarding_complete": _get_onboarding_complete(),
+            "onboarding_complete": True,
             # Default sort orders
             "default_sort": app_config.get("AA_DEFAULT_SORT", "relevance"),  # For direct mode (Anna's Archive)
             "metadata_default_sort": get_provider_default_sort(),  # For universal mode
@@ -906,63 +790,6 @@ def _normalize_optional_text(value: Any) -> str | None:
     return normalized or None
 
 
-def _queue_status_to_notification_event(status: QueueStatus) -> NotificationEvent | None:
-    if status in {QueueStatus.COMPLETE, QueueStatus.AVAILABLE, QueueStatus.DONE}:
-        return NotificationEvent.DOWNLOAD_COMPLETE
-    if status == QueueStatus.ERROR:
-        return NotificationEvent.DOWNLOAD_FAILED
-    return None
-
-
-def _notify_admin_for_terminal_download_status(*, task_id: str, status: QueueStatus, task: Any) -> None:
-    event = _queue_status_to_notification_event(status)
-    if event is None:
-        return
-
-    raw_owner_user_id = getattr(task, "user_id", None)
-    try:
-        owner_user_id = int(raw_owner_user_id) if raw_owner_user_id is not None else None
-    except (TypeError, ValueError):
-        owner_user_id = None
-
-    content_type = _normalize_optional_text(getattr(task, "content_type", None))
-    context = NotificationContext(
-        event=event,
-        title=str(getattr(task, "title", "Unknown title") or "Unknown title"),
-        author=str(getattr(task, "author", "Unknown author") or "Unknown author"),
-        username=_normalize_optional_text(getattr(task, "username", None)),
-        content_type=normalize_content_type(content_type) if content_type is not None else None,
-        format=_normalize_optional_text(getattr(task, "format", None)),
-        source=normalize_source(getattr(task, "source", None)),
-        error_message=(
-            _normalize_optional_text(getattr(task, "status_message", None))
-            if event == NotificationEvent.DOWNLOAD_FAILED
-            else None
-        ),
-    )
-    try:
-        notify_admin(event, context)
-    except Exception as exc:
-        logger.warning(
-            "Failed to trigger admin notification for download %s (%s): %s",
-            task_id,
-            status.value,
-            exc,
-        )
-    if owner_user_id is None:
-        return
-    try:
-        notify_user(owner_user_id, event, context)
-    except Exception as exc:
-        logger.warning(
-            "Failed to trigger user notification for download %s (%s, user_id=%s): %s",
-            task_id,
-            status.value,
-            owner_user_id,
-            exc,
-        )
-
-
 def _on_download_terminal(task_id: str, status: QueueStatus, task: Any) -> None:
     # Report fixes never touch requests, quota or Discord.
     output_args = getattr(task, "output_args", None)
@@ -976,7 +803,6 @@ def _on_download_terminal(task_id: str, status: QueueStatus, task: Any) -> None:
         # or notify a "cancelled"/"failed" item for this one.
         backend.book_queue.forget(task_id)
         return
-    _notify_admin_for_terminal_download_status(task_id=task_id, status=status, task=task)
 
 
 def _record_delivery(req_id: int, task_id: str) -> None:
@@ -1286,161 +1112,6 @@ def api_cancel_download(book_id: str) -> Union[Response, Tuple[Response, int]]:
         logger.error_trace(f"Cancel download error: {e}")
         return jsonify({"error": str(e)}), 500
 
-@app.route('/api/queue/<path:book_id>/priority', methods=['PUT'])
-@login_required
-def api_set_priority(book_id: str) -> Union[Response, Tuple[Response, int]]:
-    """
-    Set priority for a queued book.
-
-    Path Parameters:
-        book_id (str): Book identifier
-
-    Request Body:
-        priority (int): New priority level (lower number = higher priority)
-
-    Returns:
-        flask.Response: JSON status indicating success or failure.
-    """
-    try:
-        data = request.get_json()
-        if not data or 'priority' not in data:
-            return jsonify({"error": "Priority not provided"}), 400
-
-        is_admin, db_user_id, can_access_status = _resolve_status_scope()
-        if not is_admin:
-            if not can_access_status or db_user_id is None:
-                return jsonify({"error": "User identity unavailable", "code": "user_identity_unavailable"}), 403
-
-            task = backend.book_queue.get_task(book_id)
-            if task is None:
-                return jsonify({"error": "Failed to update priority or book not found"}), 404
-
-            actor_username = session.get("user_id")
-            normalized_actor_username = actor_username if isinstance(actor_username, str) else None
-            if not _task_owned_by_actor(
-                task,
-                actor_user_id=db_user_id,
-                actor_username=normalized_actor_username,
-            ):
-                return jsonify({"error": "Forbidden", "code": "download_not_owned"}), 403
-
-        priority = int(data['priority'])
-        success = backend.set_book_priority(book_id, priority)
-
-        if success:
-            return jsonify({"status": "updated", "book_id": book_id, "priority": priority})
-        return jsonify({"error": "Failed to update priority or book not found"}), 404
-    except ValueError:
-        return jsonify({"error": "Invalid priority value"}), 400
-    except Exception as e:
-        logger.error_trace(f"Set priority error: {e}")
-        return jsonify({"error": str(e)}), 500
-
-@app.route('/api/queue/reorder', methods=['POST'])
-@login_required
-def api_reorder_queue() -> Union[Response, Tuple[Response, int]]:
-    """
-    Bulk reorder queue by setting new priorities.
-
-    Request Body:
-        book_priorities (dict): Mapping of book_id to new priority
-
-    Returns:
-        flask.Response: JSON status indicating success or failure.
-    """
-    try:
-        data = request.get_json()
-        if not data or 'book_priorities' not in data:
-            return jsonify({"error": "book_priorities not provided"}), 400
-            
-        book_priorities = data['book_priorities']
-        if not isinstance(book_priorities, dict):
-            return jsonify({"error": "book_priorities must be a dictionary"}), 400
-            
-        # Validate all priorities are integers
-        for book_id, priority in book_priorities.items():
-            if not isinstance(priority, int):
-                return jsonify({"error": f"Invalid priority for book {book_id}"}), 400
-
-        is_admin, db_user_id, can_access_status = _resolve_status_scope()
-        if not is_admin:
-            if not can_access_status or db_user_id is None:
-                return jsonify({"error": "User identity unavailable", "code": "user_identity_unavailable"}), 403
-
-            actor_username = session.get("user_id")
-            normalized_actor_username = actor_username if isinstance(actor_username, str) else None
-            for book_id in book_priorities:
-                task = backend.book_queue.get_task(book_id)
-                if task is None:
-                    return jsonify({"error": f"Book not found: {book_id}"}), 404
-                if not _task_owned_by_actor(
-                    task,
-                    actor_user_id=db_user_id,
-                    actor_username=normalized_actor_username,
-                ):
-                    return jsonify({"error": "Forbidden", "code": "download_not_owned"}), 403
-
-        success = backend.reorder_queue(book_priorities)
-
-        if success:
-            return jsonify({"status": "reordered", "updated_count": len(book_priorities)})
-        return jsonify({"error": "Failed to reorder queue"}), 500
-    except Exception as e:
-        logger.error_trace(f"Reorder queue error: {e}")
-        return jsonify({"error": str(e)}), 500
-
-@app.route('/api/queue/order', methods=['GET'])
-@login_required
-def api_queue_order() -> Union[Response, Tuple[Response, int]]:
-    """
-    Get current queue order for display.
-
-    Returns:
-        flask.Response: JSON array of queued books with their order and priorities.
-    """
-    try:
-        is_admin, db_user_id, can_access_status = _resolve_status_scope()
-        if not can_access_status:
-            return jsonify({"error": "User identity unavailable", "code": "user_identity_unavailable"}), 403
-
-        queue_order = backend.get_queue_order()
-        if not is_admin:
-            visible_ids = _visible_task_ids_for_actor(is_admin=is_admin, db_user_id=db_user_id)
-            queue_order = [
-                item for item in queue_order
-                if str(item.get("id") or item.get("book_id") or "") in visible_ids
-            ]
-        return jsonify({"queue": queue_order})
-    except Exception as e:
-        logger.error_trace(f"Queue order error: {e}")
-        return jsonify({"error": str(e)}), 500
-
-@app.route('/api/downloads/active', methods=['GET'])
-@login_required
-def api_active_downloads() -> Union[Response, Tuple[Response, int]]:
-    """
-    Get list of currently active downloads.
-
-    Returns:
-        flask.Response: JSON array of active download book IDs.
-    """
-    try:
-        is_admin, db_user_id, can_access_status = _resolve_status_scope()
-        if not can_access_status:
-            return jsonify({"error": "User identity unavailable", "code": "user_identity_unavailable"}), 403
-
-        active_downloads = backend.get_active_downloads()
-        if not is_admin:
-            visible_ids = _visible_task_ids_for_actor(is_admin=is_admin, db_user_id=db_user_id)
-            active_downloads = [
-                task_id for task_id in active_downloads
-                if str(task_id) in visible_ids
-            ]
-        return jsonify({"active_downloads": active_downloads})
-    except Exception as e:
-        logger.error_trace(f"Active downloads error: {e}")
-        return jsonify({"error": str(e)}), 500
-
 @app.route('/api/queue/clear', methods=['DELETE'])
 @login_required
 def api_clear_completed() -> Union[Response, Tuple[Response, int]]:
@@ -1608,57 +1279,6 @@ def api_login() -> Union[Response, Tuple[Response, int]]:
 
             except Exception as e:
                 logger.error_trace(f"Built-in auth error: {e}")
-                return jsonify({"error": "Authentication system error"}), 500
-
-        # CWA database authentication mode
-        if auth_mode == "cwa":
-            # Verify database still exists (it was validated at startup)
-            if not CWA_DB_PATH or not CWA_DB_PATH.exists():
-                logger.error(f"CWA database at {CWA_DB_PATH} is no longer accessible")
-                return jsonify({"error": "Database configuration error"}), 500
-
-            try:
-                db_path = os.fspath(CWA_DB_PATH)
-                db_uri = f"file:{db_path}?mode=ro&immutable=1"
-                conn = sqlite3.connect(db_uri, uri=True)
-                cur = conn.cursor()
-                cur.execute("SELECT password, role, email FROM user WHERE name = ?", (username,))
-                row = cur.fetchone()
-                conn.close()
-
-                # Check if user exists and password is correct
-                if not row or not row[0] or not check_password_hash(row[0], password):
-                    return _failed_login_response(username, ip_address)
-
-                # Check if user has admin role (ROLE_ADMIN = 1, bit flag)
-                user_role = row[1] if row[1] is not None else 0
-                is_admin = (user_role & 1) == 1
-                cwa_email = row[2] or None
-
-                db_user_id = None
-                if user_db is not None:
-                    role = "admin" if is_admin else "user"
-                    db_user, _ = upsert_cwa_user(
-                        user_db,
-                        cwa_username=username,
-                        cwa_email=cwa_email,
-                        role=role,
-                        context="cwa_login",
-                    )
-                    db_user_id = db_user["id"]
-
-                # Successful authentication - create session and clear failed attempts
-                session['user_id'] = username
-                session['is_admin'] = is_admin
-                if db_user_id is not None:
-                    session['db_user_id'] = db_user_id
-                session.permanent = remember_me
-                clear_failed_logins(username)
-                logger.info(f"Login successful for user '{username}' from IP {ip_address} (CWA auth, is_admin={is_admin}, remember_me={remember_me})")
-                return jsonify({"success": True})
-
-            except Exception as e:
-                logger.error_trace(f"CWA database error during login: {e}")
                 return jsonify({"error": "Authentication system error"}), 500
 
         # Should not reach here, but handle gracefully
@@ -1971,22 +1591,6 @@ def api_auth_check() -> Union[Response, Tuple[Response, int]]:
             "password_reset_enabled": auth_mode == "builtin" and _self_reset_available(),
         }
         
-        # Add logout URL for proxy auth if configured
-        if auth_mode == "proxy" and security_config.get("PROXY_AUTH_USER_HEADER"):
-            logout_url = security_config.get("PROXY_AUTH_LOGOUT_URL", "")
-            if logout_url:
-                response_data["logout_url"] = logout_url
-
-        # Add custom OIDC button label and SSO enforcement flags if configured
-        if auth_mode == "oidc":
-            oidc_button_label = security_config.get("OIDC_BUTTON_LABEL", "")
-            if oidc_button_label:
-                response_data["oidc_button_label"] = oidc_button_label
-            if HIDE_LOCAL_AUTH:
-                response_data["hide_local_auth"] = True
-            if OIDC_AUTO_REDIRECT:
-                response_data["oidc_auto_redirect"] = True
-        
         return jsonify(response_data)
     except Exception as e:
         logger.error_trace(f"Auth check error: {e}")
@@ -1996,53 +1600,6 @@ def api_auth_check() -> Union[Response, Tuple[Response, int]]:
             "auth_mode": "unknown",
             "is_admin": False
         })
-
-
-@app.route('/api/metadata/providers', methods=['GET'])
-@login_required
-def api_metadata_providers() -> Union[Response, Tuple[Response, int]]:
-    """
-    Get list of available metadata providers.
-
-    Returns:
-        flask.Response: JSON with list of providers and their status.
-    """
-    try:
-        from shelfmark.metadata_providers import (
-            list_providers,
-            get_provider,
-            get_provider_kwargs,
-        )
-
-        configured_metadata_provider = app_config.get("METADATA_PROVIDER", "")
-        providers = []
-        for info in list_providers():
-            provider_info = {
-                "name": info["name"],
-                "display_name": info["display_name"],
-                "requires_auth": info["requires_auth"],
-                "configured": False,
-                "available": False,
-            }
-
-            # Check if provider is configured and available
-            try:
-                kwargs = get_provider_kwargs(info["name"])
-                provider = get_provider(info["name"], **kwargs)
-                provider_info["available"] = provider.is_available()
-                provider_info["configured"] = (info["name"] == configured_metadata_provider)
-            except Exception:
-                pass
-
-            providers.append(provider_info)
-
-        return jsonify({
-            "providers": providers,
-            "configured_provider": configured_metadata_provider or None
-        })
-    except Exception as e:
-        logger.error_trace(f"Metadata providers error: {e}")
-        return jsonify({"error": str(e)}), 500
 
 
 @app.route('/api/metadata/search', methods=['GET'])
@@ -2446,7 +2003,6 @@ def api_settings_get_all() -> Union[Response, Tuple[Response, int]]:
         # This triggers the @register_settings decorators
         import shelfmark.config.settings  # noqa: F401
         import shelfmark.config.security  # noqa: F401
-        import shelfmark.config.notifications_settings  # noqa: F401
 
         data = serialize_all_settings(include_values=True)
         return jsonify(data)
@@ -2476,7 +2032,6 @@ def api_settings_get_tab(tab_name: str) -> Union[Response, Tuple[Response, int]]
         # Ensure settings are registered
         import shelfmark.config.settings  # noqa: F401
         import shelfmark.config.security  # noqa: F401
-        import shelfmark.config.notifications_settings  # noqa: F401
 
         tab = get_settings_tab(tab_name)
         if not tab:
@@ -2512,7 +2067,6 @@ def api_settings_update_tab(tab_name: str) -> Union[Response, Tuple[Response, in
         # Ensure settings are registered
         import shelfmark.config.settings  # noqa: F401
         import shelfmark.config.security  # noqa: F401
-        import shelfmark.config.notifications_settings  # noqa: F401
 
         tab = get_settings_tab(tab_name)
         if not tab:
@@ -2559,7 +2113,6 @@ def api_settings_execute_action(tab_name: str, action_key: str) -> Union[Respons
         # Ensure settings are registered
         import shelfmark.config.settings  # noqa: F401
         import shelfmark.config.security  # noqa: F401
-        import shelfmark.config.notifications_settings  # noqa: F401
 
         # Get current form values if provided (for testing with unsaved values)
         current_values = request.get_json(silent=True) or {}
@@ -2572,85 +2125,6 @@ def api_settings_execute_action(tab_name: str, action_key: str) -> Union[Respons
             return jsonify(result), 400
     except Exception as e:
         logger.error_trace(f"Settings action error: {e}")
-        return jsonify({"error": str(e)}), 500
-
-
-# =============================================================================
-# Onboarding API
-# =============================================================================
-
-
-@app.route('/api/onboarding', methods=['GET'])
-@login_required
-def api_onboarding_get() -> Union[Response, Tuple[Response, int]]:
-    """
-    Get onboarding configuration including steps, fields, and current values.
-
-    Returns:
-        flask.Response: JSON with onboarding steps and values.
-    """
-    try:
-        from shelfmark.core.onboarding import get_onboarding_config
-
-        # Ensure settings are registered
-        import shelfmark.config.settings  # noqa: F401
-
-        config = get_onboarding_config()
-        return jsonify(config)
-    except Exception as e:
-        logger.error_trace(f"Onboarding get error: {e}")
-        return jsonify({"error": str(e)}), 500
-
-
-@app.route('/api/onboarding', methods=['POST'])
-@login_required
-def api_onboarding_save() -> Union[Response, Tuple[Response, int]]:
-    """
-    Save onboarding settings and mark as complete.
-
-    Request Body:
-        JSON object with all onboarding field values
-
-    Returns:
-        flask.Response: JSON with success/error status.
-    """
-    try:
-        from shelfmark.core.onboarding import save_onboarding_settings
-
-        # Ensure settings are registered
-        import shelfmark.config.settings  # noqa: F401
-
-        data = request.get_json()
-        if not data:
-            return jsonify({"success": False, "message": "No data provided"}), 400
-
-        result = save_onboarding_settings(data)
-
-        if result["success"]:
-            return jsonify(result)
-        else:
-            return jsonify(result), 400
-    except Exception as e:
-        logger.error_trace(f"Onboarding save error: {e}")
-        return jsonify({"error": str(e)}), 500
-
-
-@app.route('/api/onboarding/skip', methods=['POST'])
-@login_required
-def api_onboarding_skip() -> Union[Response, Tuple[Response, int]]:
-    """
-    Skip onboarding and mark as complete without saving any settings.
-
-    Returns:
-        flask.Response: JSON with success status.
-    """
-    try:
-        from shelfmark.core.onboarding import mark_onboarding_complete
-
-        mark_onboarding_complete()
-        return jsonify({"success": True, "message": "Onboarding skipped"})
-    except Exception as e:
-        logger.error_trace(f"Onboarding skip error: {e}")
         return jsonify({"error": str(e)}), 500
 
 

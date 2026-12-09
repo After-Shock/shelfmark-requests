@@ -292,7 +292,6 @@ class TestAdminUserGetEndpoint:
 
     def test_get_user_omits_per_user_settings(self, admin_client, user_db):
         user = user_db.create_user(username="alice")
-        user_db.set_user_settings(user["id"], {"booklore_library_id": 5})
 
         resp = admin_client.get(f"/api/admin/users/{user['id']}")
         assert "settings" not in resp.json
@@ -479,47 +478,6 @@ class TestAdminUserPasswordUpdate:
 # ---------------------------------------------------------------------------
 
 
-class TestAdminDownloadDefaults:
-    """Tests for GET /api/admin/download-defaults."""
-
-    @pytest.fixture(autouse=True)
-    def setup_config(self, tmp_path, monkeypatch):
-        """Create a temporary security config file."""
-        import json
-        from pathlib import Path
-
-        config_dir = str(tmp_path)
-        monkeypatch.setenv("CONFIG_DIR", config_dir)
-        monkeypatch.setattr("shelfmark.config.env.CONFIG_DIR", Path(config_dir))
-        plugins_dir = tmp_path / "plugins"
-        plugins_dir.mkdir()
-        config = {"OIDC_ADMIN_GROUP": "shelfmark-admins", "OIDC_USE_ADMIN_GROUP": False}
-        (plugins_dir / "security.json").write_text(json.dumps(config))
-
-    def test_returns_oidc_defaults(self, admin_client):
-        resp = admin_client.get("/api/admin/download-defaults")
-        assert resp.status_code == 200
-        data = resp.json
-        assert data["OIDC_ADMIN_GROUP"] == "shelfmark-admins"
-        assert data["OIDC_USE_ADMIN_GROUP"] is False
-        assert data["OIDC_AUTO_PROVISION"] is True
-
-    def test_returns_defaults_when_no_config(self, admin_client, tmp_path):
-        """If no security config file exists, return sensible defaults."""
-        os.remove(tmp_path / "plugins" / "security.json")
-
-        resp = admin_client.get("/api/admin/download-defaults")
-        assert resp.status_code == 200
-        data = resp.json
-        assert data["OIDC_ADMIN_GROUP"] == ""
-        assert data["OIDC_USE_ADMIN_GROUP"] is True
-        assert data["OIDC_AUTO_PROVISION"] is True
-
-    def test_requires_admin(self, regular_client):
-        resp = regular_client.get("/api/admin/download-defaults")
-        assert resp.status_code == 403
-
-
 # ---------------------------------------------------------------------------
 # DELETE /api/admin/users/<id>
 # ---------------------------------------------------------------------------
@@ -554,73 +512,3 @@ class TestAdminUserDeleteEndpoint:
         resp = admin_client.get("/api/admin/users")
         assert len(resp.json) == 1
         assert resp.json[0]["username"] == "bob"
-
-
-# ---------------------------------------------------------------------------
-# OIDC lockout prevention (security on_save handler)
-# ---------------------------------------------------------------------------
-
-
-class TestOIDCLockoutPrevention:
-    """Tests for _on_save_security blocking OIDC without a local admin."""
-
-    @pytest.fixture(autouse=True)
-    def setup_config_dir(self, db_path, tmp_path, monkeypatch):
-        """Point CONFIG_DIR to a temp dir so _on_save_security can find users.db."""
-        config_dir = str(tmp_path)
-        monkeypatch.setenv("CONFIG_DIR", config_dir)
-        # Create user_db at the path _on_save_security will look for
-        self._user_db = UserDB(os.path.join(config_dir, "users.db"))
-        self._user_db.initialize()
-
-    def _call_on_save(self, values):
-        from shelfmark.config.security import _on_save_security
-        return _on_save_security(values)
-
-    def test_oidc_blocked_without_local_admin(self):
-        """OIDC should be blocked when no local password admin exists."""
-        result = self._call_on_save({"AUTH_METHOD": "oidc"})
-        assert result["error"] is True
-        assert "local admin" in result["message"].lower()
-
-    def test_oidc_blocked_with_oidc_only_admin(self):
-        """OIDC admin without password should not count as local admin."""
-        self._user_db.create_user(
-            username="sso_admin",
-            oidc_subject="sub123",
-            role="admin",
-        )
-        result = self._call_on_save({"AUTH_METHOD": "oidc"})
-        assert result["error"] is True
-
-    def test_oidc_blocked_with_local_non_admin(self):
-        """A local password user who is not admin should not unblock OIDC."""
-        self._user_db.create_user(
-            username="regular",
-            password_hash="hashed_pw",
-            role="user",
-        )
-        result = self._call_on_save({"AUTH_METHOD": "oidc"})
-        assert result["error"] is True
-
-    def test_oidc_allowed_with_local_admin(self):
-        """OIDC should be allowed when a local password admin exists."""
-        self._user_db.create_user(
-            username="admin_user",
-            password_hash="hashed_pw",
-            role="admin",
-        )
-        result = self._call_on_save({"AUTH_METHOD": "oidc"})
-        assert result["error"] is False
-
-    def test_non_oidc_methods_not_blocked(self):
-        """Other auth methods should not trigger the OIDC check."""
-        for method in ("none", "builtin", "proxy", "cwa"):
-            result = self._call_on_save({"AUTH_METHOD": method})
-            assert result["error"] is False, f"AUTH_METHOD={method} should not be blocked"
-
-    def test_oidc_check_preserves_values(self):
-        """When OIDC is blocked, the original values should be returned."""
-        values = {"AUTH_METHOD": "oidc", "OIDC_CLIENT_ID": "myapp"}
-        result = self._call_on_save(values)
-        assert result["values"]["OIDC_CLIENT_ID"] == "myapp"

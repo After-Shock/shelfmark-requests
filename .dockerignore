@@ -51,3 +51,10 @@ src/frontend/.vite/
 templates/
 static/css/
 static/js/
+
+# Dev/docs/tests/deploy clutter not needed in runtime image
+.superpowers/
+.claude/
+docs/
+tests/
+deploy/

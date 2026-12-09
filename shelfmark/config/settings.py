@@ -64,12 +64,7 @@ def _on_save_advanced(values: Dict[str, Any]) -> Dict[str, Any]:
 
 
 from shelfmark.config import env
-from shelfmark.config.booklore_settings import (
-    get_booklore_library_options,
-    get_booklore_path_options,
-    test_booklore_connection,
-)
-from shelfmark.config.email_settings import test_email_connection
+from shelfmark.core.smtp import test_email_connection
 from shelfmark.core.pushover_notifications import test_pushover_connection
 from shelfmark.core.discord_notifications import test_discord_connection
 from shelfmark.core.logger import setup_logger
@@ -597,23 +592,11 @@ register_on_save("search_mode", _on_save_search_mode)
 @register_settings("network", "Network", icon="globe", order=10)
 def network_settings():
     """Network and connectivity settings."""
-    # Check if Tor variant is available and if Tor is currently enabled
-    tor_available = env.TOR_VARIANT_AVAILABLE
-    tor_enabled = env.USING_TOR
-
-    # When Tor is enabled, DNS/proxy settings are overridden by iptables rules
-    # Tor uses iptables to force ALL traffic through Tor
-    tor_overrides_network = tor_enabled  # Only override when Tor is actually active
-
     return [
         SelectField(
             key="CUSTOM_DNS",
             label="DNS Provider",
-            description=(
-                "Managed by Tor when Tor routing is enabled."
-                if tor_overrides_network
-                else "DNS provider for domain resolution. 'Auto' rotates through providers on failure."
-            ),
+            description="DNS provider for domain resolution. 'Auto' rotates through providers on failure.",
             options=[
                 {"value": "auto", "label": "Auto (Recommended)"},
                 {"value": "system", "label": "System"},
@@ -624,29 +607,19 @@ def network_settings():
                 {"value": "manual", "label": "Manual"},
             ],
             default="auto",
-            disabled=tor_overrides_network,
-            disabled_reason="DNS is managed by Tor when Tor routing is enabled.",
         ),
         TextField(
             key="CUSTOM_DNS_MANUAL",
             label="Manual DNS Servers",
             description="Comma-separated list of DNS server IP addresses (e.g., 8.8.8.8, 1.1.1.1).",
             placeholder="8.8.8.8, 1.1.1.1",
-            disabled=tor_overrides_network,
-            disabled_reason="DNS is managed by Tor when Tor routing is enabled.",
             show_when={"field": "CUSTOM_DNS", "value": "manual"},
         ),
         CheckboxField(
             key="USE_DOH",
             label="Use DNS over HTTPS",
-            description=(
-                "Not applicable when Tor routing is enabled."
-                if tor_overrides_network
-                else "Use encrypted DNS queries for improved reliability and privacy."
-            ),
+            description="Use encrypted DNS queries for improved reliability and privacy.",
             default=True,
-            disabled=tor_overrides_network,
-            disabled_reason="DNS over HTTPS is not used when Tor routing is enabled.",
             # Hide for manual and system (no DoH endpoint available for custom IPs or system DNS)
             show_when={"field": "CUSTOM_DNS", "value": ["auto", "google", "cloudflare", "quad9", "opendns"]},
             # Disable for auto (always uses DoH)
@@ -656,46 +629,22 @@ def network_settings():
                 "reason": "Auto mode always uses DNS over HTTPS for reliable provider rotation.",
             },
         ),
-        CheckboxField(
-            key="USING_TOR",
-            label="Tor Routing",
-            description=(
-                "All traffic is routed through Tor. Requires container restart to change."
-                if tor_enabled
-                else "Route all traffic through Tor for enhanced privacy."
-            ),
-            default=tor_enabled,  # Reflects actual state from env var
-            disabled=True,  # Tor state requires container restart
-            disabled_reason=(
-                "Tor routing is active. Set USING_TOR=false and restart to disable."
-                if tor_enabled
-                else "Set USING_TOR=true env var and restart with NET_ADMIN/NET_RAW capabilities."
-            ),
-        ),
         SelectField(
             key="PROXY_MODE",
             label="Proxy Mode",
-            description=(
-                "Not applicable when Tor routing is enabled."
-                if tor_overrides_network
-                else "Choose proxy type. SOCKS5 handles all traffic through a single proxy."
-            ),
+            description="Choose proxy type. SOCKS5 handles all traffic through a single proxy.",
             options=[
                 {"value": "none", "label": "None (Direct Connection)"},
                 {"value": "http", "label": "HTTP/HTTPS Proxy"},
                 {"value": "socks5", "label": "SOCKS5 Proxy"},
             ],
             default="none",
-            disabled=tor_overrides_network,
-            disabled_reason="Proxy settings are not used when Tor routing is enabled.",
         ),
         TextField(
             key="HTTP_PROXY",
             label="HTTP Proxy",
             description="HTTP proxy URL (e.g., http://proxy:8080)",
             placeholder="http://proxy:8080",
-            disabled=tor_overrides_network,
-            disabled_reason="Proxy settings are not used when Tor routing is enabled.",
             show_when={"field": "PROXY_MODE", "value": "http"},
         ),
         TextField(
@@ -703,8 +652,6 @@ def network_settings():
             label="HTTPS Proxy",
             description="HTTPS proxy URL (leave empty to use HTTP proxy for HTTPS)",
             placeholder="http://proxy:8080",
-            disabled=tor_overrides_network,
-            disabled_reason="Proxy settings are not used when Tor routing is enabled.",
             show_when={"field": "PROXY_MODE", "value": "http"},
         ),
         TextField(
@@ -712,16 +659,12 @@ def network_settings():
             label="SOCKS5 Proxy",
             description="SOCKS5 proxy URL. Supports auth: socks5://user:pass@host:port",
             placeholder="socks5://localhost:1080",
-            disabled=tor_overrides_network,
-            disabled_reason="Proxy settings are not used when Tor routing is enabled.",
             show_when={"field": "PROXY_MODE", "value": "socks5"},
         ),
         TextField(
             key="NO_PROXY",
             label="No Proxy",
             description="Comma-separated hosts to bypass proxy (e.g., localhost,127.0.0.1,10.*,*.local)",
-            disabled=tor_overrides_network,
-            disabled_reason="Proxy settings are not used when Tor routing is enabled.",
             show_when={"field": "PROXY_MODE", "value": ["http", "socks5"]},
         ),
     ]
@@ -758,139 +701,24 @@ def _on_save_downloads(values: dict[str, Any]) -> dict[str, Any]:
                 "values": values,
             }
 
-    # Email output (SMTP) validation.
-    if books_output_mode == "email":
-        from email.utils import parseaddr
-
-        def _is_plain_email_address(addr: str) -> bool:
-            parsed = parseaddr(addr or "")[1]
-            return bool(parsed) and "@" in parsed and parsed == addr
-
-        raw_recipients = effective.get("EMAIL_RECIPIENTS", [])
-        if not isinstance(raw_recipients, list):
-            return {"error": True, "message": "Email recipients must be a list", "values": values}
-
-        cleaned_recipients: list[dict[str, str]] = []
-        seen_nicknames: set[str] = set()
-
-        for entry in raw_recipients:
-            if not isinstance(entry, dict):
-                continue
-
-            nickname = str(entry.get("nickname", "") or "").strip()
-            email = str(entry.get("email", "") or "").strip()
-
-            # Allow incomplete rows in the UI by skipping them.
-            if not nickname or not email:
-                continue
-
-            nickname_key = nickname.lower()
-            if nickname_key in seen_nicknames:
-                return {
-                    "error": True,
-                    "message": f"Duplicate email recipient nickname: {nickname}",
-                    "values": values,
-                }
-            seen_nicknames.add(nickname_key)
-
-            if not _is_plain_email_address(email):
-                return {
-                    "error": True,
-                    "message": f"Invalid email address for '{nickname}': {email}",
-                    "values": values,
-                }
-
-            cleaned_recipients.append({"nickname": nickname, "email": email})
-
-        if not cleaned_recipients:
-            return {
-                "error": True,
-                "message": "At least one email recipient is required (Downloads -> Books -> Email).",
-                "values": values,
-            }
-
-        smtp_host = str(effective.get("EMAIL_SMTP_HOST", "") or "").strip()
-        if not smtp_host:
-            return {"error": True, "message": "SMTP host is required", "values": values}
-
-        security = str(effective.get("EMAIL_SMTP_SECURITY", "starttls") or "").strip().lower()
-        if security not in {"none", "starttls", "ssl"}:
-            return {
-                "error": True,
-                "message": "SMTP security must be one of: none, starttls, ssl",
-                "values": values,
-            }
+    # Validate SMTP settings whenever SMTP host is configured (used by password reset & request emails).
+    smtp_host = str(effective.get("EMAIL_SMTP_HOST", "") or "").strip()
+    if smtp_host:
+        from shelfmark.core.smtp import SmtpError, build_email_smtp_config
 
         try:
-            port = int(effective.get("EMAIL_SMTP_PORT", 587))
-        except (TypeError, ValueError):
-            return {"error": True, "message": "SMTP port must be a number", "values": values}
+            smtp_cfg = build_email_smtp_config(effective)
+        except SmtpError as exc:
+            return {"error": True, "message": str(exc), "values": values}
 
-        if port < 1 or port > 65535:
-            return {"error": True, "message": "SMTP port must be between 1 and 65535", "values": values}
-
-        try:
-            timeout_seconds = int(effective.get("EMAIL_SMTP_TIMEOUT_SECONDS", 60))
-        except (TypeError, ValueError):
-            return {"error": True, "message": "SMTP timeout (seconds) must be a number", "values": values}
-
-        if timeout_seconds < 1:
-            return {"error": True, "message": "SMTP timeout (seconds) must be >= 1", "values": values}
-
-        username = str(effective.get("EMAIL_SMTP_USERNAME", "") or "").strip()
-        password = effective.get("EMAIL_SMTP_PASSWORD", "") or ""
-        if username and not password:
-            return {"error": True, "message": "SMTP password is required when username is set", "values": values}
-
-        try:
-            attachment_limit_mb = int(effective.get("EMAIL_ATTACHMENT_SIZE_LIMIT_MB", 25))
-        except (TypeError, ValueError):
-            return {
-                "error": True,
-                "message": "Attachment size limit (MB) must be a number",
-                "values": values,
-            }
-
-        if attachment_limit_mb < 1 or attachment_limit_mb > 600:
-            return {
-                "error": True,
-                "message": "Attachment size limit (MB) must be between 1 and 600",
-                "values": values,
-            }
-
-        from_addr = str(effective.get("EMAIL_FROM", "") or "").strip()
-        if not from_addr:
-            # If From is empty, default to the SMTP username when it looks like an email address.
-            username_email = parseaddr(username)[1]
-            if username_email and "@" in username_email:
-                from_addr = f"Shelfmark <{username_email}>"
-                values["EMAIL_FROM"] = from_addr
-            else:
-                return {
-                    "error": True,
-                    "message": "From address is required (or set SMTP username to an email address).",
-                    "values": values,
-                }
-        else:
-            from_email = parseaddr(from_addr)[1]
-            if not from_email or "@" not in from_email:
-                return {
-                    "error": True,
-                    "message": "From address must be a valid email address",
-                    "values": values,
-                }
-
-        # Persist any normalization/coercion for fields that may have been edited this save.
-        if "EMAIL_RECIPIENTS" in values:
-            values["EMAIL_RECIPIENTS"] = cleaned_recipients
+        if not str(effective.get("EMAIL_FROM", "") or "").strip() and smtp_cfg.from_addr:
+            values["EMAIL_FROM"] = smtp_cfg.from_addr
         if "EMAIL_SMTP_SECURITY" in values:
-            values["EMAIL_SMTP_SECURITY"] = security
+            values["EMAIL_SMTP_SECURITY"] = smtp_cfg.security
         if "EMAIL_SMTP_PORT" in values:
-            values["EMAIL_SMTP_PORT"] = port
+            values["EMAIL_SMTP_PORT"] = smtp_cfg.port
         if "EMAIL_SMTP_TIMEOUT_SECONDS" in values:
-            values["EMAIL_SMTP_TIMEOUT_SECONDS"] = timeout_seconds
-        if "EMAIL_ATTACHMENT_SIZE_LIMIT_MB" in values:
-            values["EMAIL_ATTACHMENT_SIZE_LIMIT_MB"] = attachment_limit_mb
+            values["EMAIL_SMTP_TIMEOUT_SECONDS"] = smtp_cfg.timeout_seconds
 
     return {"error": False, "values": values}
 
@@ -900,34 +728,10 @@ def download_settings():
     """Configure download behavior and file locations."""
     return [
         # === BOOKS SECTION ===
-        # Visible for ALL modes (Direct + Universal)
         HeadingField(
             key="books_heading",
             title="Books",
             description="Configure where ebooks, comics, and magazines are saved.",
-        ),
-        SelectField(
-            key="BOOKS_OUTPUT_MODE",
-            label="Output Mode",
-            description="Choose where completed book files are sent.",
-            options=[
-                {
-                    "value": "folder",
-                    "label": "Folder",
-                    "description": "Save files to the destination folder",
-                },
-                {
-                    "value": "email",
-                    "label": "Email (SMTP)",
-                    "description": "Send files as an email attachment",
-                },
-                {
-                    "value": "booklore",
-                    "label": "Booklore (API)",
-                    "description": "Upload files directly to Booklore",
-                },
-            ],
-            default="folder",
         ),
         TextField(
             key="DESTINATION",
@@ -936,10 +740,6 @@ def download_settings():
             default="/books",
             required=True,
             env_var="INGEST_DIR",  # Legacy env var name for backwards compatibility
-            show_when={
-                "field": "BOOKS_OUTPUT_MODE",
-                "value": "folder",
-            },
         ),
         SelectField(
             key="FILE_ORGANIZATION",
@@ -963,10 +763,6 @@ def download_settings():
                 },
             ],
             default="rename",
-            show_when={
-                "field": "BOOKS_OUTPUT_MODE",
-                "value": "folder",
-            },
         ),
         # Rename mode template - filename only
         TextField(
@@ -975,10 +771,7 @@ def download_settings():
             description="Variables: {Author}, {Title}, {Year}, {User}. Universal adds: {Series}, {SeriesPosition}, {Subtitle}. Use arbitrary prefix/suffix: {Vol. SeriesPosition - } outputs 'Vol. 2 - ' when set, nothing when empty. Rename templates are filename-only (no '/' or '\\'); use Organize for folders.",
             default="{Author} - {Title} ({Year})",
             placeholder="{Author} - {Title} ({Year})",
-            show_when=[
-                {"field": "BOOKS_OUTPUT_MODE", "value": "folder"},
-                {"field": "FILE_ORGANIZATION", "value": "rename"},
-            ],
+            show_when={"field": "FILE_ORGANIZATION", "value": "rename"},
         ),
         # Organize mode template - folders allowed
         TextField(
@@ -987,10 +780,7 @@ def download_settings():
             description="Use / to create folders. Variables: {Author}, {Title}, {Year}, {User}. Universal adds: {Series}, {SeriesPosition}, {Subtitle}. Use arbitrary prefix/suffix: {Vol. SeriesPosition - } outputs 'Vol. 2 - ' when set, nothing when empty.",
             default="{Author}/{Title} ({Year})",
             placeholder="{Author}/{Series/}{Title} ({Year})",
-            show_when=[
-                {"field": "BOOKS_OUTPUT_MODE", "value": "folder"},
-                {"field": "FILE_ORGANIZATION", "value": "organize"},
-            ],
+            show_when={"field": "FILE_ORGANIZATION", "value": "organize"},
         ),
         CheckboxField(
             key="HARDLINK_TORRENTS",
@@ -998,109 +788,19 @@ def download_settings():
             description="Create hardlinks instead of copying. Preserves seeding but archives won't be extracted. Don't use if destination is a library ingest folder.",
             default=False,
             universal_only=True,
-            show_when={
-                "field": "BOOKS_OUTPUT_MODE",
-                "value": "folder",
-            },
         ),
-        HeadingField(
-            key="booklore_heading",
-            title="Booklore",
-            description="Upload books directly to Booklore via API. Audiobooks always use folder mode.",
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "booklore"},
-        ),
-        TextField(
-            key="BOOKLORE_HOST",
-            label="Booklore URL",
-            description="Base URL of your Booklore instance",
-            placeholder="http://booklore:6060",
-            required=True,
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "booklore"},
-        ),
-        TextField(
-            key="BOOKLORE_USERNAME",
-            label="Username",
-            description="Booklore account username",
-            required=True,
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "booklore"},
-        ),
-        PasswordField(
-            key="BOOKLORE_PASSWORD",
-            label="Password",
-            description="Booklore account password",
-            required=True,
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "booklore"},
-        ),
-        SelectField(
-            key="BOOKLORE_LIBRARY_ID",
-            label="Library",
-            description="Booklore library to upload into.",
-            options=get_booklore_library_options,
-            required=True,
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "booklore"},
-        ),
-        SelectField(
-            key="BOOKLORE_PATH_ID",
-            label="Path",
-            description="Booklore library path for uploads.",
-            options=get_booklore_path_options,
-            required=True,
-            filter_by_field="BOOKLORE_LIBRARY_ID",
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "booklore"},
-        ),
-        ActionButton(
-            key="test_booklore",
-            label="Test Connection",
-            description="Verify your Booklore configuration",
-            style="primary",
-            callback=test_booklore_connection,
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "booklore"},
-        ),
+
+        # === EMAIL / SMTP SECTION ===
         HeadingField(
             key="email_heading",
-            title="Email",
-            description="Send books as email attachments via SMTP. Audiobooks always use folder mode.",
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
-        ),
-        TableField(
-            key="EMAIL_RECIPIENTS",
-            label="Recipients",
-            columns=[
-                {
-                    "key": "nickname",
-                    "label": "Nickname",
-                    "type": "text",
-                    "placeholder": "eReader",
-                },
-                {
-                    "key": "email",
-                    "label": "Email",
-                    "type": "text",
-                    "placeholder": "device@example.com",
-                },
-            ],
-            default=[],
-            add_label="Add Recipient",
-            empty_message="No recipients configured.",
-            env_supported=False,
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
-        ),
-        NumberField(
-            key="EMAIL_ATTACHMENT_SIZE_LIMIT_MB",
-            label="Attachment Size Limit (MB)",
-            description="Maximum total attachment size per email. Email encoding adds overhead; keep this below your provider's limit.",
-            default=25,
-            min_value=1,
-            max_value=600,
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
+            title="Email (SMTP)",
+            description="SMTP server settings used for password reset links and optional request status emails.",
         ),
         TextField(
             key="EMAIL_SMTP_HOST",
             label="SMTP Host",
             description="SMTP server hostname or IP (e.g., smtp.gmail.com).",
             placeholder="smtp.example.com",
-            required=True,
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
         ),
         NumberField(
             key="EMAIL_SMTP_PORT",
@@ -1109,7 +809,6 @@ def download_settings():
             default=587,
             min_value=1,
             max_value=65535,
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
         ),
         SelectField(
             key="EMAIL_SMTP_SECURITY",
@@ -1121,35 +820,23 @@ def download_settings():
                 {"value": "ssl", "label": "SSL/TLS", "description": "Connect using TLS (SMTPS)."},
             ],
             default="starttls",
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
         ),
         TextField(
             key="EMAIL_SMTP_USERNAME",
             label="Username",
             description="SMTP username (leave empty for no authentication).",
             placeholder="user@example.com",
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
         ),
         PasswordField(
             key="EMAIL_SMTP_PASSWORD",
             label="Password",
             description="SMTP password (required if Username is set).",
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
         ),
         TextField(
             key="EMAIL_FROM",
             label="From Address",
-            description="From address used for the email. You can include a display name (e.g., Shelfmark <mail@example.com>). Leave blank to default to the SMTP username (when it is an email address).",
+            description="From address used for emails (e.g., Shelfmark <mail@example.com>). Leave blank to default to the SMTP username.",
             placeholder="Shelfmark <mail@example.com>",
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
-        ),
-        TextField(
-            key="EMAIL_SUBJECT_TEMPLATE",
-            label="Subject Template",
-            description="Email subject. Variables: {Author}, {Title}, {Year}, {Series}, {SeriesPosition}, {Subtitle}, {Format}.",
-            default="{Title}",
-            placeholder="{Title}",
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
         ),
         NumberField(
             key="EMAIL_SMTP_TIMEOUT_SECONDS",
@@ -1158,14 +845,12 @@ def download_settings():
             default=60,
             min_value=1,
             max_value=600,
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
         ),
         CheckboxField(
             key="EMAIL_ALLOW_UNVERIFIED_TLS",
             label="Allow Unverified TLS",
             description="Disable TLS certificate verification (not recommended).",
             default=False,
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
         ),
         ActionButton(
             key="test_email",
@@ -1173,7 +858,6 @@ def download_settings():
             description="Verify your SMTP configuration (connect + optional login).",
             style="primary",
             callback=test_email_connection,
-            show_when={"field": "BOOKS_OUTPUT_MODE", "value": "email"},
         ),
 
         # === AUDIOBOOKS SECTION ===

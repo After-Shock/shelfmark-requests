@@ -1,6 +1,5 @@
 pyvirtualdisplay
 pyautogui
-seleniumbase==4.57.1
+seleniumbase==4.59.2
 python-xlib
-authlib>=1.6.6,<1.7
-apprise>=1.9.0
+authlib>=1.6.6

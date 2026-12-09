@@ -46,14 +46,6 @@ class TestUserDBInitialization:
         assert cursor.fetchone() is not None
         conn.close()
 
-    def test_initialize_creates_user_settings_table(self, user_db, db_path):
-        conn = sqlite3.connect(db_path)
-        cursor = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='user_settings'"
-        )
-        assert cursor.fetchone() is not None
-        conn.close()
-
     def test_initialize_enables_wal_mode(self, user_db, db_path):
         conn = sqlite3.connect(db_path)
         cursor = conn.execute("PRAGMA journal_mode")
@@ -183,12 +175,6 @@ class TestUserCRUD:
         user_db.delete_user(user["id"])
         assert user_db.get_user(user_id=user["id"]) is None
 
-    def test_delete_user_cascades_settings(self, user_db):
-        user = user_db.create_user(username="john")
-        user_db.set_user_settings(user["id"], {"booklore_library_id": 1})
-        user_db.delete_user(user["id"])
-        assert user_db.get_user_settings(user["id"]) == {}
-
     def test_list_users(self, user_db):
         user_db.create_user(username="alice")
         user_db.create_user(username="bob")
@@ -199,37 +185,6 @@ class TestUserCRUD:
         assert "alice" in usernames
         assert "bob" in usernames
         assert "charlie" in usernames
-
-
-class TestUserSettings:
-    """Tests for per-user settings."""
-
-    def test_set_and_get_user_settings(self, user_db):
-        user = user_db.create_user(username="john")
-        settings = {"booklore_library_id": 5, "booklore_path_id": 2}
-        user_db.set_user_settings(user["id"], settings)
-        fetched = user_db.get_user_settings(user["id"])
-        assert fetched["booklore_library_id"] == 5
-        assert fetched["booklore_path_id"] == 2
-
-    def test_get_settings_for_user_without_settings(self, user_db):
-        user = user_db.create_user(username="john")
-        assert user_db.get_user_settings(user["id"]) == {}
-
-    def test_update_user_settings_merges(self, user_db):
-        user = user_db.create_user(username="john")
-        user_db.set_user_settings(user["id"], {"key1": "val1"})
-        user_db.set_user_settings(user["id"], {"key2": "val2"})
-        settings = user_db.get_user_settings(user["id"])
-        assert settings["key1"] == "val1"
-        assert settings["key2"] == "val2"
-
-    def test_update_user_settings_overwrites_existing_key(self, user_db):
-        user = user_db.create_user(username="john")
-        user_db.set_user_settings(user["id"], {"key1": "old"})
-        user_db.set_user_settings(user["id"], {"key1": "new"})
-        settings = user_db.get_user_settings(user["id"])
-        assert settings["key1"] == "new"
 
 
 def test_provisioned_services_migration_leaves_existing_users_untouched(tmp_path):

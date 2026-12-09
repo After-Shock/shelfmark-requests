@@ -3,40 +3,25 @@ ARG TARGETARCH
 ARG BUILDPLATFORM
 ARG BUILDARCH
 
-# Frontend build stage.
-FROM --platform=$BUILDPLATFORM node:20-alpine AS frontend-builder
+# Frontend build stage (Node 24 LTS).
+FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend-builder
 
-# Helpful debug output to see what platforms BuildKit thinks it's using
 RUN echo "BUILDPLATFORM=$BUILDPLATFORM BUILDARCH=$BUILDARCH TARGETPLATFORM=$TARGETPLATFORM TARGETARCH=$TARGETARCH"
 
 WORKDIR /frontend
 
-# Copy frontend package files
 COPY src/frontend/package*.json ./
-
-# Install dependencies (cache mount for faster rebuilds)
 RUN --mount=type=cache,target=/root/.npm \
     npm ci
 
-# Copy frontend source
 COPY src/frontend/ ./
-
-# Build the frontend
 RUN npm run build
 
-# Use python-slim as the base image
+# Python runtime base
 FROM python:3.12-slim-trixie AS base
 
-# Add build argument for version
-ARG BUILD_VERSION
-ENV BUILD_VERSION=${BUILD_VERSION}
-ARG RELEASE_VERSION
-ENV RELEASE_VERSION=${RELEASE_VERSION}
-
-# Set shell to bash with pipefail option
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# Consistent environment variables grouped together
 ENV DEBIAN_FRONTEND=noninteractive \
     DOCKERMODE=true \
     PYTHONUNBUFFERED=1 \
@@ -47,126 +32,80 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PIP_DEFAULT_TIMEOUT=100 \
     NAME=Shelfmark \
     PYTHONPATH=/app \
-    # PUID/PGID will be handled by entrypoint script, but TZ/Locale are still needed
     LANG=en_US.UTF-8 \
     LANGUAGE=en_US:en \
-    LC_ALL=en_US.UTF-8
+    LC_ALL=en_US.UTF-8 \
+    FLASK_PORT=8084
 
-# Set ARG for build-time expansion (FLASK_PORT), ENV for runtime access
-ENV FLASK_PORT=8084
-
-# Configure locale, timezone, and perform initial cleanup in a single layer
-# User/group creation is removed
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-    # For locale
     locales tzdata \
-    # For healthcheck
     curl \
-    # For entrypoint
     dumb-init \
-    # For debug
     zip iputils-ping \
-    # For user switching
-    sudo \
-    # --- Tor support (activated via USING_TOR=true) ---
-    tor \
-    supervisor \
-    iptables && \
-    # Configure iptables alternatives for tor.sh compatibility
-    update-alternatives --set iptables /usr/sbin/iptables-legacy && \
-    update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy && \
-    # Cleanup APT cache *after* all installs in this layer
+    gosu \
+    sudo && \
     apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/* && \
-    # Default to UTC timezone but will be overridden by the entrypoint script
     ln -snf /usr/share/zoneinfo/UTC /etc/localtime && echo UTC > /etc/timezone && \
-    # Configure locale
     sed -i '/en_US.UTF-8/s/^# //g' /etc/locale.gen && \
     locale-gen en_US.UTF-8 && \
     echo "LC_ALL=en_US.UTF-8" >> /etc/environment && \
     echo "LANG=en_US.UTF-8" > /etc/locale.conf
 
-# Set working directory
 WORKDIR /app
 
-# Install Python dependencies using pip
-# Copying requirements files separately leverages build cache
-# Cache mount persists pip cache between builds for faster installs
 COPY requirements-base.txt requirements-shelfmark.txt ./
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements-base.txt
 
-# Copy application code *after* dependencies are installed
-COPY . .
-
-# Copy built frontend from frontend-builder stage
-COPY --from=frontend-builder /frontend/dist /app/frontend-dist
-
-# Final setup: permissions and directories in one layer
-# Only creating directories and setting executable bits.
-# Ownership will be handled by the entrypoint script.
-RUN mkdir -p /var/log/shelfmark /books && \
-    chmod +x /app/entrypoint.sh /app/tor.sh /app/genDebug.sh
-
-# Expose the application port
 EXPOSE ${FLASK_PORT}
 
-# Add healthcheck for container status
-# Uses /api/health which doesn't require authentication
 HEALTHCHECK --interval=60s --timeout=60s --start-period=60s --retries=3 \
-    CMD curl -s http://localhost:${FLASK_PORT}/api/health > /dev/null || exit 1
+    CMD curl -sf http://localhost:${FLASK_PORT}/api/health > /dev/null || exit 1
 
-# Use dumb-init as the entrypoint to handle signals properly
 ENTRYPOINT ["/usr/bin/dumb-init", "--"]
 
 
 FROM base AS shelfmark
 
 # --- Chromium (current trixie-security build, unpinned) ---
-# This browser opens third-party mirror pages with the sandbox off, so it must stay patched.
-# The old 149 pin (Debian 150 dropped the DevTools TCP port) lacked fixes for two CISA-KEV CVEs;
-# upstream calibrain/shelfmark verified 155/156 work with the CDP bypasser and unpinned in
-# 99d842b (#1648). CHROMIUM_REFRESH busts this layer's build cache (scripts pass the date) so a
-# rebuild actually picks up new security releases instead of reusing a cached old Chromium.
-# Chrome 144+ requires --enable-unsafe-swiftshader for WebGL in Docker (set in
-# internal_bypasser.py _get_browser_args()).
+# CHROMIUM_REFRESH busts this layer's build cache so rebuilds pick up new Chromium security releases.
+# Chrome 144+ requires --enable-unsafe-swiftshader for WebGL in Docker.
 ARG CHROMIUM_REFRESH=unset
 
 RUN echo "chromium refresh: ${CHROMIUM_REFRESH}" && \
     apt-get update -o Acquire::Retries=5 && \
     apt-get install -y --no-install-recommends -o Acquire::Retries=5 \
-    # For dumb display
     xvfb \
-    # For screen recording
-    ffmpeg \
     chromium \
     chromium-common \
-    # For tkinter (pyautogui)
-    python3-tk \
-    # For RAR extraction
+    libtk8.6 \
+    libtcl8.6 \
     unrar-free && \
-    # Create symlink so rarfile library can find unrar
     ln -sf /usr/bin/unrar-free /usr/bin/unrar && \
-    # Cleanup APT cache
     apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Install additional dependencies (requirements file already copied in base stage)
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install -r requirements-shelfmark.txt
+    pip install -r requirements-shelfmark.txt && \
+    rm -rf "$(python -c 'import selenium, os; print(os.path.dirname(selenium.__file__))')/webdriver/common/"*/selenium-manager*
 
-# Grant read/execute permissions to others
 RUN chmod -R o+rx /usr/bin/chromium && \
     chmod -R o+rwx "$(python -c 'import seleniumbase, os; print(os.path.dirname(seleniumbase.__file__))')/drivers/"
 
-# Default command to run the application entrypoint script
-CMD ["/app/entrypoint.sh"]
+# Copy application code & built frontend LAST so code edits never bust apt/Chromium/pip caches.
+COPY . .
+COPY --from=frontend-builder /frontend/dist /app/frontend-dist
 
-FROM base AS shelfmark-lite
+RUN mkdir -p /var/log/shelfmark /books && \
+    chmod +x /app/entrypoint.sh /app/genDebug.sh
 
-ENV USING_EXTERNAL_BYPASSER=true
+ARG BUILD_VERSION
+ENV BUILD_VERSION=${BUILD_VERSION}
+ARG RELEASE_VERSION
+ENV RELEASE_VERSION=${RELEASE_VERSION}
 
 CMD ["/app/entrypoint.sh"]

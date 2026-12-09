@@ -59,9 +59,9 @@ def _app_host(service: str) -> str:
 
 def is_available() -> bool:
     """Emailed resets need the site's public URL (for the link) and SMTP."""
-    from shelfmark.core.request_notifications import _get_smtp_config
+    from shelfmark.core.smtp import get_smtp_config
 
-    return bool(_public_url()) and _get_smtp_config() is not None
+    return bool(_public_url()) and get_smtp_config() is not None
 
 
 def _matching_users(user_db: Any, identifier: str) -> List[Dict[str, Any]]:
@@ -236,22 +236,23 @@ the password for your account <b>{e(user['username'])}</b>.</p>
 </td></tr></table>
 </body></html>"""
 
+    from shelfmark.core.smtp import msgid_domain
+
     msg = EmailMessage()
     msg["From"] = from_addr
     msg["To"] = user["email"]
     msg["Subject"] = f"Reset your password for {site}"
     msg["Date"] = formatdate(localtime=True)
-    msg["Message-ID"] = make_msgid(domain=(from_addr.rpartition("@")[2].strip(" >") or "shelfmark.local"))
+    msg["Message-ID"] = make_msgid(domain=msgid_domain(from_addr))
     msg.set_content("\n".join(text))
     msg.add_alternative(body, subtype="html")
     return msg
 
 
 def _send_reset_email(user: Dict[str, Any], link: str) -> None:
-    from shelfmark.core.request_notifications import _get_smtp_config
-    from shelfmark.download.outputs.email import send_email_message
+    from shelfmark.core.smtp import get_smtp_config, send_email_message
 
-    smtp_config = _get_smtp_config()
+    smtp_config = get_smtp_config()
     if smtp_config is None:
         logger.warning("Cannot email a password reset link: SMTP is not configured")
         return

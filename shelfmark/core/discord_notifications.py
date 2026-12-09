@@ -16,12 +16,10 @@ logger = setup_logger(__name__)
 
 _DISCORD_COLOR_NEW_REQUEST = 0x5865F2   # Discord blurple
 _DISCORD_COLOR_AVAILABLE   = 0x57F287   # Discord green
-_DISCORD_COLOR_DELETED     = 0xED4245   # Discord red
 _DISCORD_COLOR_NEEDS_ADMIN = 0xFEE75C   # Discord yellow
 
 # Admin events besides a new request: (embed title, color)
 _ADMIN_EVENTS = {
-    "deleted": ("🗑️ Request Deleted by User", _DISCORD_COLOR_DELETED),
     "already_exists": ("📚 Audiobook Already Exists", _DISCORD_COLOR_AVAILABLE),
     "series_pack": ("📦 Series Pack Available", _DISCORD_COLOR_NEEDS_ADMIN),
 }
@@ -76,7 +74,6 @@ def build_new_request_embed(
     content_type: str = "ebook",
     cover_url: Optional[str] = None,
     prefer_alternate_version: bool = False,
-    deleted: bool = False,
     event: Optional[str] = None,
     note: Optional[str] = None,
 ) -> dict:
@@ -92,7 +89,7 @@ def build_new_request_embed(
     if note:
         fields.append({"name": "Details", "value": note, "inline": False})
 
-    heading, color = _ADMIN_EVENTS.get(event or ("deleted" if deleted else ""), ("🔖 New Book Request", _DISCORD_COLOR_NEW_REQUEST))
+    heading, color = _ADMIN_EVENTS.get(event or "", ("🔖 New Book Request", _DISCORD_COLOR_NEW_REQUEST))
     embed: dict = {"title": heading, "color": color, "fields": fields}
     if cover_url and (cover_url.startswith("http://") or cover_url.startswith("https://")):
         embed["thumbnail"] = {"url": cover_url}
@@ -150,7 +147,6 @@ def send_discord_new_request(
     content_type: str = "ebook",
     cover_url: Optional[str] = None,
     prefer_alternate_version: bool = False,
-    deleted: bool = False,
     event: Optional[str] = None,
     note: Optional[str] = None,
 ) -> bool:
@@ -166,12 +162,12 @@ def send_discord_new_request(
         embed = build_new_request_embed(
             title=title, author=author, requester=requester,
             content_type=content_type, cover_url=cover_url,
-            prefer_alternate_version=prefer_alternate_version, deleted=deleted,
+            prefer_alternate_version=prefer_alternate_version,
             event=event, note=note,
         )
         result = _post_embed(webhook_url, embed)
         if result:
-            kind = event or ("deleted-request" if deleted else "new-request")
+            kind = event or "new-request"
             logger.info(f"Discord {kind} notification sent for: {title!r}")
         return result
     except Exception as e:

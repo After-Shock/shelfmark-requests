@@ -62,32 +62,15 @@ def migrate_security_settings(
         migrated_users = False
 
         if "USE_CWA_AUTH" in config:
-            old_value = config.pop("USE_CWA_AUTH")
+            config.pop("USE_CWA_AUTH")
             if "AUTH_METHOD" not in config:
-                if old_value:
-                    config["AUTH_METHOD"] = "cwa"
-                    logger.info("Migrated USE_CWA_AUTH=True to AUTH_METHOD='cwa'")
+                if config.get("BUILTIN_USERNAME") and config.get("BUILTIN_PASSWORD_HASH"):
+                    config["AUTH_METHOD"] = "builtin"
+                    logger.info("Migrated legacy auth config to AUTH_METHOD='builtin'")
                 else:
-                    if config.get("BUILTIN_USERNAME") and config.get("BUILTIN_PASSWORD_HASH"):
-                        config["AUTH_METHOD"] = "builtin"
-                        logger.info("Migrated USE_CWA_AUTH=False to AUTH_METHOD='builtin'")
-                    else:
-                        config["AUTH_METHOD"] = "none"
-                        logger.info("Migrated USE_CWA_AUTH=False to AUTH_METHOD='none'")
-                migrated_security = True
-            else:
-                logger.info("Removed deprecated USE_CWA_AUTH setting (AUTH_METHOD already exists)")
-                migrated_security = True
-
-        if "RESTRICT_SETTINGS_TO_ADMIN" not in users_config:
-            legacy_restrict = _pick_legacy_settings_restriction(config)
-            if legacy_restrict is not None:
-                save_users_config({"RESTRICT_SETTINGS_TO_ADMIN": legacy_restrict})
-                migrated_users = True
-                logger.info(
-                    "Migrated legacy settings-admin restriction to users.RESTRICT_SETTINGS_TO_ADMIN="
-                    f"{legacy_restrict}"
-                )
+                    config["AUTH_METHOD"] = "none"
+                    logger.info("Migrated legacy auth config to AUTH_METHOD='none'")
+            migrated_security = True
 
         for deprecated_key in _DEPRECATED_SETTINGS_RESTRICTION_KEYS:
             if deprecated_key in config:

@@ -311,13 +311,11 @@ def test_fix_creates_no_request_rows_and_no_discord(env, main_module):  # noqa: 
     _start(env, report, [_rel("r1")])
     task = _task(env, report["id"])
     with patch.object(main_module, "_sync_request_db_on_terminal") as sync, \
-         patch.object(main_module, "_notify_admin_for_terminal_download_status") as notify, \
          patch.object(report_fixes, "on_fix_task_terminal") as on_fix, \
          patch("shelfmark.core.discord_notifications.send_discord_book_available") as discord:
         main_module._on_download_terminal("r1", QueueStatus.COMPLETE, task)
     on_fix.assert_called_once_with(task, QueueStatus.COMPLETE)
     sync.assert_not_called()
-    notify.assert_not_called()
     discord.assert_not_called()
     with sqlite3.connect(env.tmp / "users.db") as conn:
         assert conn.execute("SELECT COUNT(*) FROM requests").fetchone()[0] == 0

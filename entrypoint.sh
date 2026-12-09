@@ -50,12 +50,6 @@ if is_truthy "$ENABLE_LOGGING_VALUE"; then
     rm -rf "$LOG_DIR"/*
 fi
 
-(
-    if [ "$USING_TOR" = "true" ]; then
-        ./tor.sh
-    fi
-)
-
 if is_truthy "$ENABLE_LOGGING_VALUE"; then
     start_file_logging "$LOG_FILE"
 fi
