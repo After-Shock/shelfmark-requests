@@ -1103,7 +1103,7 @@ def api_cover(cover_id: str) -> Union[Response, Tuple[Response, int]]:
     """
     try:
         import base64
-        from shelfmark.core.image_cache import cover_cache_key, get_image_cache, thumbnail_cover_url
+        from shelfmark.core.image_cache import cover_cache_key, get_image_cache, shrink_cover, thumbnail_cover_url
         from shelfmark.config.env import is_covers_cache_enabled
 
         # Check if caching is enabled
@@ -1124,16 +1124,20 @@ def api_cover(cover_id: str) -> Union[Response, Tuple[Response, int]]:
             return jsonify({"error": "Invalid cover URL"}), 400
 
         # Grid/list cards pass size=thumb; fall back to the full image if the provider has no thumb.
+        want_thumb = request.args.get('size') == 'thumb'
         urls = [original_url]
-        if request.args.get('size') == 'thumb':
+        if want_thumb:
             thumb_url = thumbnail_cover_url(original_url)
             if thumb_url != original_url:
                 urls.insert(0, thumb_url)
 
         # Key cache by URL hash so a caller cannot poison another book's cover_id.
         cache = get_image_cache()
-        result = None
-        for url in urls:
+        # Card-sized thumbs are downscaled here and cached separately (providers like Hardcover can't resize).
+        resized_key = cover_cache_key(original_url) + '-card'
+        result = cache.get(resized_key) if want_thumb else None
+        x_cache = 'HIT'
+        for url in ([] if result else urls):
             cache_key = cover_cache_key(url)
             result = cache.get(cache_key)
             x_cache = 'HIT'
@@ -1141,6 +1145,11 @@ def api_cover(cover_id: str) -> Union[Response, Tuple[Response, int]]:
                 result = cache.fetch_and_cache(cache_key, url)
                 x_cache = 'MISS'
             if result:
+                if want_thumb:
+                    small = shrink_cover(result[0])
+                    cache.put(resized_key, small, result[1])
+                    if small is not result[0]:
+                        result = (small, 'image/webp')
                 break
         if not result:
             return jsonify({"error": "Failed to fetch cover image"}), 404
