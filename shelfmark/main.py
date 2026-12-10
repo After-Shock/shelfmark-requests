@@ -1103,7 +1103,7 @@ def api_cover(cover_id: str) -> Union[Response, Tuple[Response, int]]:
     """
     try:
         import base64
-        from shelfmark.core.image_cache import cover_cache_key, get_image_cache
+        from shelfmark.core.image_cache import cover_cache_key, get_image_cache, thumbnail_cover_url
         from shelfmark.config.env import is_covers_cache_enabled
 
         # Check if caching is enabled
@@ -1123,24 +1123,25 @@ def api_cover(cover_id: str) -> Union[Response, Tuple[Response, int]]:
         if not is_safe_remote_http_url(original_url):
             return jsonify({"error": "Invalid cover URL"}), 400
 
+        # Grid/list cards pass size=thumb; fall back to the full image if the provider has no thumb.
+        urls = [original_url]
+        if request.args.get('size') == 'thumb':
+            thumb_url = thumbnail_cover_url(original_url)
+            if thumb_url != original_url:
+                urls.insert(0, thumb_url)
+
         # Key cache by URL hash so a caller cannot poison another book's cover_id.
         cache = get_image_cache()
-        cache_key = cover_cache_key(original_url)
-
-        cached = cache.get(cache_key)
-        if cached:
-            image_data, content_type = cached
-            response = app.response_class(
-                response=image_data,
-                status=200,
-                mimetype=content_type
-            )
-            response.headers['Cache-Control'] = 'public, max-age=86400'
-            response.headers['X-Cache'] = 'HIT'
-            return response
-
-        # Fetch and cache the image
-        result = cache.fetch_and_cache(cache_key, original_url)
+        result = None
+        for url in urls:
+            cache_key = cover_cache_key(url)
+            result = cache.get(cache_key)
+            x_cache = 'HIT'
+            if not result:
+                result = cache.fetch_and_cache(cache_key, url)
+                x_cache = 'MISS'
+            if result:
+                break
         if not result:
             return jsonify({"error": "Failed to fetch cover image"}), 404
 
@@ -1150,9 +1151,11 @@ def api_cover(cover_id: str) -> Union[Response, Tuple[Response, int]]:
             status=200,
             mimetype=content_type
         )
-        response.headers['Cache-Control'] = 'public, max-age=86400'
-        response.headers['X-Cache'] = 'MISS'
-        return response
+        # Source URL + size fully identify the bytes, so browsers can keep them.
+        response.headers['Cache-Control'] = 'private, max-age=2592000, immutable'
+        response.headers['X-Cache'] = x_cache
+        response.add_etag()
+        return response.make_conditional(request)
 
     except Exception as e:
         logger.error_trace(f"Cover fetch error: {e}")

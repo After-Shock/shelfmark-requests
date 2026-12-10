@@ -4,6 +4,7 @@ import { useSearchMode } from '../../contexts/SearchModeContext';
 import { BookActionButton } from '../BookActionButton';
 import { DisplayFieldIcon, DisplayFieldBadge } from '../shared';
 import { getFormatColor, getLanguageColor } from '../../utils/colorMaps';
+import { coverThumb } from '../../utils/bookTransformers';
 
 interface ListViewProps {
   books: Book[];
@@ -34,7 +35,7 @@ const ListViewThumbnail = ({ preview, title }: { preview?: string; title?: strin
         <div className="absolute inset-0 bg-gradient-to-r from-gray-200 via-gray-100 to-gray-200 dark:from-gray-700 dark:via-gray-600 dark:to-gray-700 animate-pulse" />
       )}
       <img
-        src={preview}
+        src={coverThumb(preview)}
         alt={title || 'Book cover'}
         className="w-full h-full object-cover object-top"
         loading="lazy"

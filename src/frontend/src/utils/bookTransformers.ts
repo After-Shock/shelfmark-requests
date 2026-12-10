@@ -66,3 +66,7 @@ export function transformMetadataToBook(data: MetadataBookData): Book {
     },
   };
 }
+
+/** Smaller provider rendition for grid/list cards; the details modal keeps the full-size URL. */
+export const coverThumb = (url?: string): string | undefined =>
+  url && url.includes('/api/covers/') ? `${url}&size=thumb` : url;

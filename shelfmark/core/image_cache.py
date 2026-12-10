@@ -51,6 +51,20 @@ def cover_cache_key(url: str) -> str:
     return hashlib.sha256(url.strip().encode()).hexdigest()[:32]
 
 
+def thumbnail_cover_url(url: str) -> str:
+    """Ask the provider for a smaller rendition for grid/list cards (~120x180 CSS px).
+
+    ponytail: provider URL rewrites only (no Pillow in the image); unknown hosts pass through.
+    """
+    parts = urlsplit(url)
+    host = (parts.hostname or '').lower()
+    if host == 'covers.openlibrary.org' and parts.path.endswith('-L.jpg'):
+        return url.replace('-L.jpg', '-M.jpg', 1)  # 180 px wide instead of ~500
+    if host.startswith('covers.z-lib') and parts.path.startswith('/covers400/'):
+        return url.replace('/covers400/', '/covers299/', 1)  # 299 px wide instead of 400
+    return url
+
+
 def _detect_image_type(data: bytes) -> Optional[Tuple[str, str]]:
     """Detect image type from magic bytes.
 
