@@ -1,20 +1,22 @@
 """Flask app - routes, WebSocket handlers, and middleware."""
 
+import gzip
 import logging
+import mimetypes
 import os
 import re
 import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta
-from functools import wraps
+from functools import lru_cache, wraps
 from typing import Any, Dict, Tuple, Union
 
 from flask import Flask, jsonify, request, send_file, send_from_directory, session
 from flask_cors import CORS
 from flask_socketio import SocketIO, emit
 from werkzeug.middleware.proxy_fix import ProxyFix
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, safe_join
 from werkzeug.wrappers import Response
 
 from shelfmark.download import orchestrator as backend
@@ -378,6 +380,35 @@ app.config.update(
 logger.info(f"Session cookie secure setting: {SESSION_COOKIE_SECURE} (from env: {SESSION_COOKIE_SECURE_ENV})")
 logger.info(f"Session cookie name: {SESSION_COOKIE_NAME}")
 
+def _is_compressible(mimetype: str) -> bool:
+    return mimetype.startswith('text/') or mimetype in (
+        'application/json', 'application/javascript', 'image/svg+xml',
+    )
+
+
+@app.after_request
+def gzip_response(response: Response) -> Response:
+    """gzip text/JSON bodies. Skips files/streams (direct_passthrough), tiny bodies, already-encoded."""
+    if (
+        response.direct_passthrough
+        or response.is_streamed
+        or response.status_code < 200
+        or response.status_code in (204, 304)
+        or 'Content-Encoding' in response.headers
+        or not _is_compressible(response.mimetype or '')
+    ):
+        return response
+    response.vary.add('Accept-Encoding')
+    if not request.accept_encodings['gzip']:
+        return response
+    data = response.get_data()
+    if len(data) < 500:
+        return response
+    response.set_data(gzip.compress(data, compresslevel=6))
+    response.headers['Content-Encoding'] = 'gzip'
+    return response
+
+
 @app.before_request
 def revalidate_authenticated_session():
     """Ensure signed-in sessions still match live user state & session_nonce."""
@@ -453,8 +484,27 @@ def _serve_index_html() -> Response:
 def serve_frontend_assets(filename: str) -> Response:
     """
     Serve static assets from the built frontend.
+    Filenames are content-hashed by Vite, so they are cached forever; text assets are
+    served pre-gzipped from an in-memory cache keyed on (path, mtime).
     """
-    return send_from_directory(os.path.join(FRONTEND_DIST, 'assets'), filename)
+    assets_dir = os.path.join(FRONTEND_DIST, 'assets')
+    path = safe_join(assets_dir, filename)
+    mimetype = mimetypes.guess_type(filename)[0] or ''
+    if path and os.path.isfile(path) and _is_compressible(mimetype) and request.accept_encodings['gzip']:
+        response = Response(_gzip_file(path, os.path.getmtime(path)), mimetype=mimetype)
+        response.headers['Content-Encoding'] = 'gzip'
+    else:
+        response = send_from_directory(assets_dir, filename)
+    if _is_compressible(mimetype):
+        response.vary.add('Accept-Encoding')
+    response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+    return response
+
+
+@lru_cache(maxsize=32)
+def _gzip_file(path: str, mtime: float) -> bytes:
+    with open(path, 'rb') as handle:
+        return gzip.compress(handle.read(), compresslevel=9)
 
 @app.route('/')
 def index() -> Response:
