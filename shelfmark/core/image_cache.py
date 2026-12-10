@@ -65,6 +65,25 @@ def thumbnail_cover_url(url: str) -> str:
     return url
 
 
+def shrink_cover(data: bytes, max_size: Tuple[int, int] = (240, 360)) -> bytes:
+    """Downscale a cover to card size (120x180 CSS px at 2x) as WebP; original bytes if that isn't smaller.
+
+    ponytail: resize runs inline on the gevent loop (~10 ms/cover, once per cover thanks to the cache).
+    """
+    try:
+        from PIL import Image
+
+        with Image.open(BytesIO(data)) as image:
+            image.thumbnail(max_size)
+            out = BytesIO()
+            image.convert('RGB').save(out, 'WEBP', quality=75)
+    except Exception as e:
+        logger.debug(f"Cover resize skipped: {e}")
+        return data
+    small = out.getvalue()
+    return small if len(small) < len(data) else data
+
+
 def _detect_image_type(data: bytes) -> Optional[Tuple[str, str]]:
     """Detect image type from magic bytes.
 

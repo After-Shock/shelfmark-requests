@@ -16,3 +16,4 @@ rarfile
 qbittorrent-api>=2026.5.3
 curl_cffi>=0.16
 defusedxml
+pillow
