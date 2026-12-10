@@ -896,12 +896,13 @@ function App() {
         />
       )}
 
-      <SettingsModal
+      {/* Mounted only while open so /api/settings (~200 KB) is fetched on demand, not on every page load */}
+      {settingsOpen && <SettingsModal
         isOpen={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         onShowToast={showToast}
         onSettingsSaved={handleSettingsSaved}
-      />
+      />}
 
       <AccountModal
         isOpen={accountOpen}
