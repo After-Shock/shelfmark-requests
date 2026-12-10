@@ -3,6 +3,7 @@ import { Book } from '../../types';
 import { useSearchMode } from '../../contexts/SearchModeContext';
 import { BookActionButton } from '../BookActionButton';
 import { DisplayFieldBadges } from '../shared';
+import { coverThumb } from '../../utils/bookTransformers';
 
 const SkeletonLoader = () => (
   <div className="w-full h-full bg-gradient-to-r from-gray-300 via-gray-200 to-gray-300 dark:from-gray-700 dark:via-gray-600 dark:to-gray-700 animate-pulse" />
@@ -68,7 +69,9 @@ export const CompactView = ({ book, onDetails, showDetailsButton = false, animat
               </div>
             )}
             <img
-              src={book.preview}
+              src={coverThumb(book.preview)}
+              loading="lazy"
+              decoding="async"
               alt={book.title || 'Book cover'}
               className="w-full h-full"
               style={{
