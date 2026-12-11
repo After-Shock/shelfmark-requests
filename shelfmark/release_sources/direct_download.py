@@ -28,6 +28,7 @@ from shelfmark.core.models import (
 )
 from shelfmark.metadata_providers import BookMetadata, group_languages_by_localized_title
 from shelfmark.release_sources import (
+    IncompleteResults,
     Release,
     ReleaseProtocol,
     ReleaseSource,
@@ -1231,6 +1232,7 @@ class DirectDownloadSource(ReleaseSource):
 
         # Execute searches with deduplication
         seen_ids: set = set()
+        incomplete = False
         all_results: List[BookInfo] = []
 
         for title, langs in searches:
@@ -1248,6 +1250,7 @@ class DirectDownloadSource(ReleaseSource):
             except SearchUnavailable:
                 raise
             except Exception as e:
+                incomplete = True
                 logger.error(f"Search error: {e}")
 
         if not all_results and expand_search and not plan.manual_query:
@@ -1258,14 +1261,17 @@ class DirectDownloadSource(ReleaseSource):
                 except SearchUnavailable:
                     raise
                 except Exception as e:
+                    incomplete = True
                     logger.error(f"ISBN search error: {e}")
                 if all_results:
                     logger.info(f"Found {len(all_results)} releases via ISBN fallback")
                     self._last_search_type = "isbn"
-                    return [_book_info_to_release(bi) for bi in all_results]
+                    break
 
-        logger.info(f"Found {len(all_results)} releases via title+author")
-        return [_book_info_to_release(bi) for bi in all_results]
+        if self._last_search_type != "isbn":
+            logger.info(f"Found {len(all_results)} releases via title+author")
+        hits = [_book_info_to_release(bi) for bi in all_results]
+        return IncompleteResults(hits) if incomplete else hits
 
     def is_available(self) -> bool:
         """Direct download is always available."""

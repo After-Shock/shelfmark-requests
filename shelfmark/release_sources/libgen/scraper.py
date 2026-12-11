@@ -19,7 +19,7 @@ from shelfmark.release_sources.audiobookbay.source import LANGUAGE_MAP
 from shelfmark.core.logger import setup_logger
 from shelfmark.download import http as downloader
 from shelfmark.download import network
-from shelfmark.release_sources import BrowseRecord
+from shelfmark.release_sources import BrowseRecord, IncompleteResults
 
 logger = setup_logger(__name__)
 
@@ -132,7 +132,7 @@ def search_libgen(
         records = _parse_results(html, base)
         if records is not None:
             return records
-    return []
+    return IncompleteResults()
 
 
 def fetch_record_by_md5(

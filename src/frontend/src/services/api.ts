@@ -777,3 +777,22 @@ export const adminReportAction = async (reportId: number, action: ReportAction):
   });
   return data.report;
 };
+
+export async function downloadMamTorrent(requestId: number, tid: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/requests/${requestId}/mam/download`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tid, confirm_seeding: true }),
+  });
+  if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/x-bittorrent')) {
+    const details = await response.json().catch(() => null);
+    throw new Error(details?.error || 'Torrent download failed. Check your account before trying again.');
+  }
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(await response.blob());
+  link.download = `book-${requestId}.torrent`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}

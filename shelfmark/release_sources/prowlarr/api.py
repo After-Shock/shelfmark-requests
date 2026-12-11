@@ -6,6 +6,7 @@ import requests
 
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.utils import normalize_http_url
+from shelfmark.release_sources import IncompleteResults
 from shelfmark.release_sources.prowlarr.torznab import parse_torznab_xml
 
 logger = setup_logger(__name__)
@@ -242,7 +243,7 @@ class ProwlarrClient:
 
         try:
             results = self._request("GET", "/api/v1/search", params=params)
-            return results if isinstance(results, list) else []
+            return results if isinstance(results, list) else IncompleteResults()
         except Exception as e:
             logger.error(f"Prowlarr search failed: {e}")
-            return []
+            return IncompleteResults()

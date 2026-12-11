@@ -58,13 +58,25 @@ export const useRequests = ({
   const [isLoading, setIsLoading] = useState(false);
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
+  // Admin-only tracker offers must never survive logout or a late refresh.
+  const session = useRef(0);
+  useEffect(() => {
+    if (!enabled) {
+      session.current++;
+      setRequests([]);
+      setCounts(EMPTY_COUNTS);
+    }
+  }, [enabled]);
+
   const fetchAll = useCallback(async () => {
     if (!enabled) return;
+    const started = session.current;
     try {
       const [reqsResult, countsResult] = await Promise.all([
         getRequests(undefined, 1000),
         getRequestCounts(),
       ]);
+      if (started !== session.current) return;
       setRequests(reqsResult.requests);
       setCounts(countsResult);
     } catch (err) {
@@ -179,6 +191,7 @@ export const useRequests = ({
 
   const handleDelete = useCallback(async (requestId: number) => {
     // Optimistic update: remove from UI immediately
+    const started = session.current;
     const previousRequests = requests;
     const previousCounts = counts;
 
@@ -203,8 +216,10 @@ export const useRequests = ({
     } catch (error) {
       // Rollback on error
       console.error('Failed to delete request:', error);
-      setRequests(previousRequests);
-      setCounts(previousCounts);
+      if (started === session.current) {
+        setRequests(previousRequests);
+        setCounts(previousCounts);
+      }
       throw error; // Re-throw so caller can handle
     }
   }, [requests, counts]);

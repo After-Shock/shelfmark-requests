@@ -14,6 +14,7 @@ from shelfmark.core import mirrors
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.release_sources import (
+    IncompleteResults,
     BrowseRecord,
     ColumnAlign,
     ColumnColorHint,
@@ -116,12 +117,15 @@ class LibgenSource(ReleaseSource):
 
         # One search_libgen call per candidate; it already retries every mirror internally.
         # Worst case (all mirrors dead) stays within the shared search deadline.
+        incomplete = False
         for query in queries:
             logger.info("Searching Libgen for: %s", query)
             records = scraper.search_libgen(query, mirror_list, max_results=max_results)
+            incomplete |= isinstance(records, IncompleteResults)
             if records:
-                return [self._record_to_release(record) for record in records]
-        return []
+                hits = [self._record_to_release(record) for record in records]
+                return IncompleteResults(hits) if incomplete else hits
+        return IncompleteResults() if incomplete else []
 
     def _record_to_release(self, record: BrowseRecord) -> Release:
         """Normalize a libgen catalogue record into a Release.

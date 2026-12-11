@@ -13,6 +13,10 @@ from shelfmark.core.models import DownloadTask
 from shelfmark.metadata_providers import BookMetadata
 
 
+class IncompleteResults(list):
+    """Usable hits from an incomplete search. An empty list here is not a confirmed miss."""
+
+
 class ReleaseProtocol(str, Enum):
     """Protocol for downloading a release."""
     HTTP = "http"       # Direct HTTP download

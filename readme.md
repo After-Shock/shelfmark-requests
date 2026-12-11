@@ -22,6 +22,26 @@ The [Compose file](docker-compose.yml) builds from this checkout. It describes o
 
 See the [environment reference](docs/environment-variables.md) for bootstrap and registry settings, [library account controls](docs/configuration.md#admin-library-account-controls) for linking users, and [custom scripts](docs/custom-scripts.md) for post-transfer hooks.
 
+## Optional MyAnonamouse fallback
+
+This is off by default. Only enable it for the tracker account holder, with built-in authentication and one Shelfmark worker. Confirm that the server's outgoing IP and any VPN or seedbox comply with the tracker rules. The integration uses a direct HTTPS connection and ignores environment proxy settings. Do not also configure this tracker in Prowlarr or another primary source.
+
+Generate a fresh API cookie in MyAnonamouse **Preferences → Security**. From the server terminal, run the following command as the container user (UID and GID 1000 in the supplied Compose file).
+
+```sh
+docker exec -it -u 1000:1000 shelfmark python /app/scripts/configure_mam.py
+```
+
+Enter the **Shelfmark admin username** of the person who owns the tracker account, then paste only the `mam_id` value at the hidden prompt. Keep it out of chat, shell history, logs and source control. This creates or replaces `/config/mam.json` with mode `0600` and enables the fallback without testing the cookie against the tracker. Run the command again to rotate the cookie. The file is read on demand. Remove it or set `enabled` to false to disable access.
+
+When an approved ebook or audiobook request has metadata but the enabled release sources find no matching release or series pack, Shelfmark sends the title and author to the documented JSON search endpoint. Catalog searches, reported source failures, failed downloads, sidebar refreshes and restart recovery do not trigger this search. A manual **Retry** runs the primary search again and may reach the fallback after another miss.
+
+Only the designated admin sees the results in **Needs action**. Select one release, confirm the seeding requirements and choose **Approve and save .torrent** to fetch the private file using only `tid`. No freeleech wedge is spent. Use an approved client, check available unsatisfied slots and maintain a global ratio of at least 1.0. Download all files and seed for 72 hours within 30 days after completion. Keep the torrent private. Import a copy into the library and mark the request completed manually. Shelfmark never queues these torrents. Disable any automatic stopping or removal in your client and other tools. Keep seeding until **MyAnonamouse confirms the obligation is satisfied**. Shelfmark cannot verify tracker credit or prevent a client from stopping.
+
+Shelfmark only removes torrents from qBittorrent when it can confirm the `shelfmark` tag and public status. This applies to imports, replacement files and stalled downloads, even when the fallback is disabled. Clients that omit the privacy flag will retain torrents for manual review.
+
+Shelfmark requests one page of up to 25 active results, caches searches for one hour and allows at most one new search a minute. These are local safeguards. Concurrent or throttled searches are skipped without retries. A rate limit pauses both endpoints for at least an hour, honoring longer Retry-After values. Rejected sessions, redirects or unexpected payloads pause the session. Check the account before replacing the cookie. Offers and duplicate-download protection last up to 24 hours, including when a download times out. All caches and pauses are in memory and reset on restart.
+
 ## Health Monitoring
 
 The application exposes a health endpoint at `/api/health` (no authentication required). Add a health check to your compose:

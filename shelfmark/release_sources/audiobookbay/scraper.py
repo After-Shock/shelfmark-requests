@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.download import http as downloader
+from shelfmark.release_sources import IncompleteResults
 from shelfmark.release_sources.audiobookbay.utils import normalize_search_punctuation
 
 logger = setup_logger(__name__)
@@ -203,7 +204,7 @@ def search_audiobookbay(
 
             if not page_html:
                 logger.warning(f"Failed to fetch page {page}")
-                break
+                return IncompleteResults(results)
             
             # Check if we were redirected to the homepage (search was rejected/blocked)
             if was_home_redirect:
@@ -211,7 +212,7 @@ def search_audiobookbay(
                 # This can happen due to geo-blocking, rate limiting, or invalid query format
                 if page == 1:
                     logger.warning(f"Search query '{query}' was redirected to homepage - search may be blocked or invalid")
-                break
+                return IncompleteResults(results)
             
             # Parse HTML
             soup = BeautifulSoup(page_html, 'html.parser')
@@ -306,6 +307,7 @@ def search_audiobookbay(
                     continue
 
             if len(results) == parsed_before:
+                results = IncompleteResults(results)
                 logger.warning(
                     "AudiobookBay returned %d .post elements on page %d but none parsed (markup may have changed)",
                     len(posts),
@@ -317,7 +319,7 @@ def search_audiobookbay(
                 time.sleep(rate_limit_delay)
         except Exception as e:
             logger.error(f"Unexpected error on page {page}: {e}")
-            break
+            return IncompleteResults(results)
     
     logger.info(f"Found {len(results)} results for query '{query}'")
     return results

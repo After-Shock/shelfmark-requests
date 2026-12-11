@@ -1182,8 +1182,8 @@ class TestQBittorrentClientAddDownload:
         mock_client_instance = MagicMock()
         mock_client_instance._session.get.side_effect = [
             create_mock_session_response([]),
-            create_mock_session_response([resolved_torrent]),
-            create_mock_session_response([resolved_torrent]),
+            create_mock_session_response([dict(resolved_torrent.to_dict(), tags="shelfmark", isPrivate=False)]),
+            create_mock_session_response([dict(resolved_torrent.to_dict(), tags="shelfmark", isPrivate=False)]),
         ]
         mock_client_class = MagicMock(return_value=mock_client_instance)
 
@@ -1577,6 +1577,9 @@ class TestQBittorrentClientRemove:
         )
 
         mock_client_instance = MagicMock()
+        mock_client_instance._session.get.return_value = create_mock_session_response([
+            {"hash": "abc123", "tags": "shelfmark", "isPrivate": False},
+        ])
         mock_client_class = MagicMock(return_value=mock_client_instance)
 
         with patch.dict("sys.modules", {"qbittorrentapi": MagicMock(Client=mock_client_class)}):
@@ -1608,6 +1611,9 @@ class TestQBittorrentClientRemove:
         )
 
         mock_client_instance = MagicMock()
+        mock_client_instance._session.get.return_value = create_mock_session_response([
+            {"hash": "abc123", "tags": "shelfmark", "isPrivate": False},
+        ])
         mock_client_instance.torrents_delete.side_effect = RuntimeError("Not found")
         mock_client_class = MagicMock(return_value=mock_client_instance)
 
@@ -2125,3 +2131,26 @@ def test_owner_tag_always_added(monkeypatch):
 
         importlib.reload(qb_module)
         assert qb_module.QBittorrentClient()._tags == ["books", "shelfmark"]
+
+
+@pytest.mark.parametrize("metadata", [
+    {"tags": "shelfmark", "isPrivate": True},
+    {"tags": "shelfmark", "isPrivate": False, "tracker": "https://t.myanonamouse.net/announce"},
+    {"tags": "shelfmark"},
+    {"tags": "shelfmark", "isPrivate": None},
+    {"tags": "shelfmark", "isPrivate": "false"},
+    {"tags": "manual", "isPrivate": False},
+    {"tags": "shelfmark", "isPrivate": False, "state": "metaDL"},
+    None,
+])
+def test_cleanup_requires_confirmed_public_shelfmark_torrent(metadata):
+    from types import SimpleNamespace
+    from shelfmark.download.clients.qbittorrent import QBittorrentClient
+
+    client = QBittorrentClient.__new__(QBittorrentClient)
+    client._client = MagicMock()
+    client._primary_hashes = {}
+    torrent = SimpleNamespace(hash="abc", **metadata) if metadata else None
+    client._resolve_torrent = MagicMock(return_value=(torrent, None))
+    assert client.remove("abc", delete_files=True) is False
+    client._client.torrents_delete.assert_not_called()

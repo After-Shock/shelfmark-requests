@@ -114,8 +114,8 @@ def _scan_abs_then_remove_torrent(
         logger.warning(f"'{title}' not found in Audiobookshelf after scanning; keeping torrent {download_id}")
         return
     try:
-        client.remove(download_id, delete_files=True)
-        logger.info(f"'{title}' is in Audiobookshelf; removed torrent {download_id} from {client.name}")
+        if client.remove(download_id, delete_files=True):
+            logger.info(f"'{title}' is in Audiobookshelf; removed torrent {download_id} from {client.name}")
     except Exception as e:
         logger.warning(f"'{title}' is in Audiobookshelf but removing torrent {download_id} failed: {e}")
 
@@ -147,8 +147,8 @@ def _remove_fix_torrent_after_scan(
         except Exception as e:
             logger.warning(f"ABS scan before removing fix torrent {download_id} failed: {e}")
     try:
-        client.remove(download_id, delete_files=True)
-        logger.info(f"Swapped fix for '{title}'; removed torrent {download_id} from {client.name}")
+        if client.remove(download_id, delete_files=True):
+            logger.info(f"Swapped fix for '{title}'; removed torrent {download_id} from {client.name}")
     except Exception as e:
         logger.warning(f"Swapped fix for '{title}' but removing torrent {download_id} failed: {e}")
 

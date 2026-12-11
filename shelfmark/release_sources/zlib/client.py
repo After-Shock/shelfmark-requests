@@ -77,7 +77,10 @@ def _api(method: str, path: str, **kwargs: Any) -> dict:
 def search(query: str, formats: list[str], limit: int) -> list[dict]:
     fields = [("message", query), ("limit", str(limit))]
     fields += [("extensions[]", fmt) for fmt in formats]
-    return _api("POST", "/eapi/book/search", data=fields).get("books") or []
+    result = _api("POST", "/eapi/book/search", data=fields)
+    if result.get("success") is False or result.get("error"):
+        raise ZlibError("Z-Library search failed")
+    return result.get("books") or []
 
 
 def download_link(book_id: str, book_hash: str) -> str:

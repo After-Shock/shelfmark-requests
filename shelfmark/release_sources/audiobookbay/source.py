@@ -11,6 +11,7 @@ from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.metadata_providers import BookMetadata
 from shelfmark.release_sources import (
+    IncompleteResults,
     Release,
     ReleaseProtocol,
     ReleaseSource,
@@ -207,6 +208,7 @@ class AudiobookBaySource(ReleaseSource):
             return []
 
         results = []
+        incomplete = False
         query_lower = deduped_queries[0].lower()
         
         try:
@@ -222,6 +224,7 @@ class AudiobookBaySource(ReleaseSource):
                     exact_phrase=exact_phrase,
                 )
 
+                incomplete |= isinstance(results, IncompleteResults)
                 # For auto-generated queries, fallback to broad matching if exact phrase returns nothing.
                 if exact_phrase and not results and not plan.manual_query:
                     logger.info("No exact phrase results, retrying AudiobookBay search without quotes")
@@ -232,6 +235,7 @@ class AudiobookBaySource(ReleaseSource):
                         exact_phrase=False,
                     )
 
+                    incomplete |= isinstance(results, IncompleteResults)
                 # Only stop once something survives the relevance check below; a query
                 # that returns nothing but junk should still fall through to the next one.
                 query_words = set(word.lower() for word in normalize_search_punctuation(query_lower).split() if len(word) > 2)
@@ -297,15 +301,16 @@ class AudiobookBaySource(ReleaseSource):
                     )
                     releases.append(release)
                 except Exception as e:
+                    incomplete = True
                     logger.warning(f"Failed to create release from result: {e}")
                     continue
             
             logger.info(f"Found {len(releases)} releases from AudiobookBay")
-            return releases
+            return IncompleteResults(releases) if incomplete else releases
             
         except Exception as e:
             logger.error(f"AudiobookBay search error: {e}")
-            return []
+            return IncompleteResults()
     
     def is_available(self) -> bool:
         """Check if AudiobookBay source is enabled and configured."""

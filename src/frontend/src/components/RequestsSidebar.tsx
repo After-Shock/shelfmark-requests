@@ -5,6 +5,7 @@ import { theme } from '../theme';
 import { formatQuotaLeft } from '../utils/requestOutcome';
 import { PROBLEM_LABELS, reportStatusText } from '../utils/reportOutcome';
 import { formatRelativeTime } from '../utils/requestDisplay';
+import { MamReview } from './MamReview';
 import { BookThumbnail } from './shared/BookThumbnail';
 
 interface RequestsSidebarProps {
@@ -523,6 +524,10 @@ export const RequestsSidebar = ({
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                 Handled by: {req.handled_by_display_name || req.handled_by_username}
               </p>
+            )}
+
+            {isAdmin && req.status === 'failed' && req.mam_review && (
+              <MamReview key={req.updated_at} requestId={req.id} review={req.mam_review} />
             )}
 
             {/* Status badge + admin actions */}

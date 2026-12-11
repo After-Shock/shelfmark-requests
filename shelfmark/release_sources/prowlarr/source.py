@@ -11,6 +11,7 @@ from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.metadata_providers import BookMetadata
 from shelfmark.release_sources import (
+    IncompleteResults,
     Release,
     ReleaseProtocol,
     ReleaseSource,
@@ -612,8 +613,11 @@ class ProwlarrSource(ReleaseSource):
         if indexer_ids:
             non_enriched_indexer_ids = [i for i in indexer_ids if i not in enriched_indexer_ids]
 
+        incomplete = False
+
         def search_indexers(query: str, cats: Optional[List[int]]) -> List[dict]:
             """Search indexers with given categories, collecting results."""
+            nonlocal incomplete
             results = []
 
             # Search standard indexers via JSON endpoint.
@@ -622,9 +626,11 @@ class ProwlarrSource(ReleaseSource):
                     # Prefer a single request for selected indexers to reduce latency.
                     try:
                         raw = client.search(query=query, indexer_ids=non_enriched_indexer_ids, categories=cats)
+                        incomplete |= isinstance(raw, IncompleteResults)
                         if raw:
                             results.extend(raw)
                     except Exception as e:
+                        incomplete = True
                         logger.warning(
                             f"Search failed for selected indexers {non_enriched_indexer_ids}: {e}. Falling back to per-indexer search."
                         )
@@ -632,19 +638,23 @@ class ProwlarrSource(ReleaseSource):
                         for indexer_id in non_enriched_indexer_ids:
                             try:
                                 raw = client.search(query=query, indexer_ids=[indexer_id], categories=cats)
+                                incomplete |= isinstance(raw, IncompleteResults)
                                 if raw:
                                     results.extend(raw)
                             except Exception as e:
+                                incomplete = True
                                 logger.warning(f"Search failed for indexer {indexer_id}: {e}")
             else:
                 # Search all enabled indexers at once, then remove enriched results (re-fetched via Torznab).
                 try:
                     raw = client.search(query=query, indexer_ids=None, categories=cats)
+                    incomplete |= isinstance(raw, IncompleteResults)
                     if raw:
                         if enriched_indexer_ids:
                             raw = [r for r in raw if r.get("indexerId") not in enriched_indexer_ids]
                         results.extend(raw)
                 except Exception as e:
+                    incomplete = True
                     logger.warning(f"Search failed for all indexers: {e}")
 
             # Search enriched indexers via Torznab/Newznab for richer metadata.
@@ -656,9 +666,11 @@ class ProwlarrSource(ReleaseSource):
                     # Fallback to JSON search for enriched indexers if Torznab fails.
                     try:
                         raw_fallback = client.search(query=query, indexer_ids=[indexer_id], categories=cats)
+                        incomplete |= isinstance(raw_fallback, IncompleteResults)
                         if raw_fallback:
                             results.extend(raw_fallback)
                     except Exception as e:
+                        incomplete = True
                         logger.warning(f"Fallback search failed for enriched indexer {indexer_id}: {e}")
 
             return results
@@ -736,14 +748,14 @@ class ProwlarrSource(ReleaseSource):
             else:
                 logger.debug("Prowlarr: no results found")
 
-            return results
+            return IncompleteResults(results) if incomplete else results
 
         except TimeoutError as e:
             logger.warning(f"Prowlarr search timed out: {e}")
             raise
         except Exception as e:
             logger.error(f"Prowlarr search failed: {e}")
-            return []
+            return IncompleteResults()
 
     def is_available(self) -> bool:
         """Check if Prowlarr is enabled and configured."""
