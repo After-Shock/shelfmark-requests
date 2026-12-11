@@ -42,30 +42,21 @@ class TestGetAuthMode:
             assert main_module.get_auth_mode() == "none"
 
     def test_get_auth_mode_builtin(self, main_module):
+        # An explicit builtin stays builtin even when no local admin exists.
         with patch("shelfmark.core.settings_registry.load_config_file", return_value={"AUTH_METHOD": "builtin"}):
-            with patch.object(main_module, "has_local_password_admin", return_value=True):
-                assert main_module.get_auth_mode() == "builtin"
+            assert main_module.get_auth_mode() == "builtin"
 
-    def test_get_auth_mode_builtin_without_local_admin_falls_back_to_none(self, main_module):
-        with patch("shelfmark.core.settings_registry.load_config_file", return_value={"AUTH_METHOD": "builtin"}):
-            with patch.object(main_module, "has_local_password_admin", return_value=False):
-                assert main_module.get_auth_mode() == "none"
-
-    def test_get_auth_mode_proxy(self, main_module):
+    @pytest.mark.parametrize("auth_method", ["proxy", "cwa", "oidc", "bogus"])
+    def test_get_auth_mode_unsupported_fails_closed(self, main_module, auth_method):
         with patch(
             "shelfmark.core.settings_registry.load_config_file",
-            return_value={"AUTH_METHOD": "proxy", "PROXY_AUTH_USER_HEADER": "X-Auth-User"},
+            return_value={"AUTH_METHOD": auth_method},
         ):
-            assert main_module.get_auth_mode() == "proxy"
+            assert main_module.get_auth_mode() == "unavailable"
 
-    def test_get_auth_mode_cwa(self, main_module):
-        with patch("shelfmark.core.settings_registry.load_config_file", return_value={"AUTH_METHOD": "cwa"}):
-            with patch.object(main_module, "CWA_DB_PATH", object()):
-                assert main_module.get_auth_mode() == "cwa"
-
-    def test_get_auth_mode_default_on_error(self, main_module):
+    def test_get_auth_mode_config_error_fails_closed(self, main_module):
         with patch("shelfmark.core.settings_registry.load_config_file", side_effect=Exception("boom")):
-            assert main_module.get_auth_mode() == "none"
+            assert main_module.get_auth_mode() == "unavailable"
 
 
 class TestAuthCheckEndpoint:
@@ -114,27 +105,26 @@ class TestAuthCheckEndpoint:
         assert data["is_admin"] is True
         assert data["username"] == "admin"
 
-    def test_auth_check_proxy_includes_logout_url(self, main_module):
-        with patch.object(main_module, "get_auth_mode", return_value="proxy"):
-            with patch(
-                "shelfmark.core.settings_registry.load_config_file",
-                return_value={
-                    "PROXY_AUTH_USER_HEADER": "X-Auth-User",
-                    "PROXY_AUTH_RESTRICT_SETTINGS_TO_ADMIN": True,
-                    "PROXY_AUTH_LOGOUT_URL": "https://auth.example.com/logout",
-                },
-            ):
-                with main_module.app.test_request_context("/api/auth/check"):
-                    main_module.session["user_id"] = "proxyuser"
-                    main_module.session["is_admin"] = True
-                    resp = _as_response(main_module.api_auth_check())
-                    data = resp.get_json()
+    def test_auth_check_anonymous_unavailable_has_no_logout_url(self, main_module):
+        # Real resolver: proxy config resolves to 'unavailable'; anonymous sees
+        # no logout_url even though PROXY_AUTH_LOGOUT_URL is configured.
+        with patch(
+            "shelfmark.core.settings_registry.load_config_file",
+            return_value={
+                "AUTH_METHOD": "proxy",
+                "PROXY_AUTH_LOGOUT_URL": "https://auth.example.com/logout",
+            },
+        ):
+            with main_module.app.test_request_context("/api/auth/check"):
+                resp = _as_response(main_module.api_auth_check())
+                data = resp.get_json()
 
         assert resp.status_code == 200
-        assert data["authenticated"] is True
-        assert data["auth_mode"] == "proxy"
-        assert data["username"] == "proxyuser"
-        assert data["logout_url"] == "https://auth.example.com/logout"
+        assert data["auth_mode"] == "unavailable"
+        assert data["auth_required"] is True
+        assert data["authenticated"] is False
+        assert data["is_admin"] is False
+        assert "logout_url" not in data
 
 
 class TestLoginEndpoint:
