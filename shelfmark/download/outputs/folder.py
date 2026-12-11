@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import os
-from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 from typing import Any, Optional, List
@@ -10,8 +8,7 @@ import shelfmark.core.config as core_config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.models import DownloadTask
 from shelfmark.core.utils import is_audiobook as check_audiobook
-from shelfmark.download.outputs import register_output
-from shelfmark.download.staging import StageAction, STAGE_NONE
+from shelfmark.download.staging import STAGE_NONE
 
 logger = setup_logger(__name__)
 
@@ -23,66 +20,6 @@ def _format_op_counts(op_counts: dict[str, int]) -> str:
     return ", ".join(parts) if parts else "none"
 
 
-@dataclass(frozen=True)
-class _ProcessingPlan:
-    destination: Path
-    organization_mode: str
-    use_hardlink: bool
-    allow_archive_extraction: bool
-    stage_action: StageAction
-    staging_dir: Path
-    hardlink_source: Optional[Path]
-    output_mode: str = FOLDER_OUTPUT_MODE
-
-
-def _supports_folder_output(task: DownloadTask) -> bool:
-    return True
-
-
-def _build_processing_plan(
-    temp_file: Path,
-    task: DownloadTask,
-    status_callback,
-) -> Optional[_ProcessingPlan]:
-    from shelfmark.download.postprocess.pipeline import (
-        build_output_plan,
-        get_final_destination,
-        validate_destination,
-    )
-    from shelfmark.download.postprocess.policy import get_file_organization
-
-    is_audiobook = check_audiobook(task.content_type)
-    organization_mode = get_file_organization(is_audiobook)
-    destination = get_final_destination(task)
-
-    if not validate_destination(destination, status_callback):
-        return None
-
-    output_plan = build_output_plan(
-        temp_file,
-        task,
-        output_mode=FOLDER_OUTPUT_MODE,
-        destination=destination,
-        status_callback=status_callback,
-    )
-    if not output_plan.transfer_plan:
-        return None
-
-    transfer_plan = output_plan.transfer_plan
-    hardlink_source = transfer_plan.source_path if transfer_plan.use_hardlink else None
-
-    return _ProcessingPlan(
-        destination=destination,
-        organization_mode=organization_mode,
-        use_hardlink=transfer_plan.use_hardlink,
-        allow_archive_extraction=transfer_plan.allow_archive_extraction,
-        stage_action=output_plan.stage_action,
-        staging_dir=output_plan.staging_dir,
-        hardlink_source=hardlink_source,
-    )
-
-
-@register_output(FOLDER_OUTPUT_MODE, supports_task=_supports_folder_output, priority=0)
 def process_folder_output(
     temp_file: Path,
     task: DownloadTask,
@@ -94,48 +31,42 @@ def process_folder_output(
         CustomScriptContext,
         CustomScriptTransferSummary,
         cleanup_output_staging,
+        get_final_destination,
         is_torrent_source,
         log_plan_steps,
         prepare_output_files,
         maybe_run_custom_script,
         record_step,
         transfer_book_files,
+        validate_destination,
     )
+    from shelfmark.download.postprocess.policy import get_file_organization
 
-    plan = _build_processing_plan(temp_file, task, status_callback)
-    if not plan:
+    destination = get_final_destination(task)
+    if not validate_destination(destination, status_callback):
         return None
 
-    logger.debug(
-        "Processing plan for task %s: mode=%s destination=%s hardlink=%s stage_action=%s extract_archives=%s",
-        task.task_id,
-        plan.organization_mode,
-        plan.destination,
-        plan.use_hardlink,
-        plan.stage_action,
-        plan.allow_archive_extraction,
-    )
-
+    organization_mode = get_file_organization(check_audiobook(task.content_type))
     prepared = prepare_output_files(
         temp_file,
         task,
-        output_mode=plan.output_mode,
+        output_mode=FOLDER_OUTPUT_MODE,
         status_callback=status_callback,
-        destination=plan.destination,
+        destination=destination,
     )
-    if not prepared:
+    if not prepared or not prepared.output_plan.transfer_plan:
         return None
 
+    transfer_plan = prepared.output_plan.transfer_plan
+    staged = prepared.output_plan.stage_action != STAGE_NONE
     steps: List[Any] = []
-    if prepared.output_plan.stage_action != STAGE_NONE:
+    if staged:
         step_name = f"stage_{prepared.output_plan.stage_action}"
         record_step(steps, step_name, source=str(temp_file), dest=str(prepared.output_plan.staging_dir))
 
-    # Custom script is run post-transfer (see below).
-
-    # If we staged into TMP_DIR, transfer from the staged path and disable hardlinking.
-    use_hardlink = plan.use_hardlink and prepared.output_plan.stage_action == STAGE_NONE
-    source_path = plan.hardlink_source if use_hardlink and plan.hardlink_source else prepared.working_path
+    # A staged transfer must use the working path, never the torrent original.
+    use_hardlink = transfer_plan.use_hardlink and not staged
+    source_path = transfer_plan.source_path if use_hardlink else prepared.working_path
     is_torrent = is_torrent_source(source_path, task)
 
     usenet_action = core_config.config.get("PROWLARR_USENET_ACTION", "move")
@@ -145,7 +76,7 @@ def process_folder_output(
     # "Move" is implemented as a client-side cleanup after import.
     preserve_source = is_usenet
 
-    copy_for_label = is_torrent or preserve_source or prepared.output_plan.stage_action != STAGE_NONE
+    copy_for_label = is_torrent or preserve_source or staged
 
     if cancel_flag.is_set():
         logger.info("Task %s: cancelled before final transfer", task.task_id)
@@ -159,7 +90,7 @@ def process_folder_output(
 
     if use_hardlink:
         op_label = "Hardlinking"
-    elif is_usenet and usenet_action == "move" and prepared.output_plan.stage_action == STAGE_NONE:
+    elif is_usenet and usenet_action == "move" and not staged:
         # Presented as a move, but implemented as copy + client cleanup.
         op_label = "Moving"
     elif copy_for_label:
@@ -173,22 +104,22 @@ def process_folder_output(
         "transfer",
         op=op_label.lower(),
         source=str(source_path),
-        dest=str(plan.destination),
+        dest=str(destination),
         hardlink=use_hardlink,
         torrent=copy_for_label,
     )
-    if prepared.output_plan.stage_action != STAGE_NONE:
+    if staged:
         record_step(steps, "cleanup_staging", path=str(prepared.working_path))
     log_plan_steps(task.task_id, steps)
 
     final_paths, error, op_counts = transfer_book_files(
         prepared.files,
-        destination=plan.destination,
+        destination=destination,
         task=task,
         use_hardlink=use_hardlink,
         is_torrent=is_torrent,
         preserve_source=preserve_source,
-        organization_mode=plan.organization_mode,
+        organization_mode=organization_mode,
     )
 
     if error:
@@ -200,7 +131,7 @@ def process_folder_output(
         "Task %s: transferred %d file(s) to %s (ops: %s)",
         task.task_id,
         len(final_paths),
-        plan.destination,
+        destination,
         _format_op_counts(op_counts),
     )
     if use_hardlink and op_counts.get("copy", 0):
@@ -226,9 +157,9 @@ def process_folder_output(
     script_context = CustomScriptContext(
         task=task,
         phase="post_transfer",
-        output_mode=plan.output_mode,
-        organization_mode=plan.organization_mode,
-        destination=plan.destination,
+        output_mode=FOLDER_OUTPUT_MODE,
+        organization_mode=organization_mode,
+        destination=destination,
         final_paths=final_paths,
         transfer=CustomScriptTransferSummary(
             op_counts=op_counts,

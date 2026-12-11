@@ -592,6 +592,28 @@ class TestHardlinkDecisionLogic:
             search_mode=SearchMode.UNIVERSAL,
         )
 
+    def test_copy_fallback_announced_once(self, tmp_path, sample_task):
+        """Cross-filesystem fallback copies the file and announces once."""
+        library = tmp_path / "library"
+        library.mkdir()
+        source = tmp_path / "downloads" / "book.epub"
+        source.parent.mkdir()
+        source.write_bytes(b"content")
+
+        sample_task.original_download_path = str(source)
+
+        result, callback = _run_organize_post_process(
+            source,
+            sample_task,
+            library,
+            same_fs=False,
+        )
+
+        assert source.read_bytes() == Path(result).read_bytes() == b"content"
+
+        expected = ("resolving", "Cannot hardlink (different filesystems), using copy")
+        assert sum(c.args == expected for c in callback.call_args_list) == 1
+
     def test_hardlink_enabled_same_filesystem(self, tmp_path, sample_task):
         """Hardlink used when enabled and same filesystem."""
         library = tmp_path / "library"
