@@ -86,6 +86,16 @@ def grouped_requests(request_db, two_users):
     return request_db, canonical, linked
 
 
+def test_retry_clears_old_series_pack_for_entire_group(grouped_requests):
+    db, canonical, linked = grouped_requests
+    db.update_request_status(canonical["id"], "failed", series_pack_offer="Pack")
+    assert db.get_request(linked["id"])["series_pack_offer"] == "Pack"
+    db.update_request_status(canonical["id"], "approved")
+    db.update_request_status(canonical["id"], "failed", admin_note="No match")
+    for req in (canonical, linked):
+        assert db.get_request(req["id"])["series_pack_offer"] is None
+
+
 def test_schema_v9_adds_canonical_request_id_and_index(tmp_path):
     db = RequestDB(str(tmp_path / "requests.db"))
     with db._connect() as conn:

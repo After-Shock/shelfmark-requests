@@ -1,8 +1,13 @@
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { downloadMamTorrent } from '../services/api';
 import type { MamReviewData } from '../types';
 
-export function MamReview({ requestId, review }: { requestId: number; review: MamReviewData }) {
+export function MamReview({ requestId, review, onRefresh }: {
+  requestId: number;
+  review: MamReviewData;
+  onRefresh: () => Promise<void>;
+}) {
   const [selected, setSelected] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -14,11 +19,17 @@ export function MamReview({ requestId, review }: { requestId: number; review: Ma
     setBusy(true);
     try {
       await downloadMamTorrent(requestId, hit.id);
-      setMessage('Open in your approved client. After importing a copy, mark the request completed. Keep seeding until MyAnonamouse confirms the requirement is met.');
+      const saved = 'Open in your approved client. After importing a copy, mark the request completed in Active. Keep seeding until MyAnonamouse confirms the requirement is met.';
+      setMessage(saved);
+      toast.success(saved);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Check your account before trying again.');
+      const warning = error instanceof Error ? error.message : 'Check your account before trying again.';
+      setMessage(warning);
+      toast.error(warning);
     } finally {
       setBusy(false);
+      // Even timeouts can consume the offer. Refresh only the local request list.
+      void onRefresh();
     }
   }
 

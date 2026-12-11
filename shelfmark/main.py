@@ -961,7 +961,6 @@ def _sync_request_db_on_terminal(task_id: str, status: QueueStatus) -> bool:
                         request_routes._send_group_status_notifications(request_db, user_db, req_id, "failed")
                     except Exception as _notify_exc:
                         logger.warning("Group notification failed for request #%s: %s", req_id, _notify_exc)
-                    request_routes._notify_needs_action(request_db, user_db, req_id)
             elif status == QueueStatus.CANCELLED:
                 # Without this the request stays "downloading" forever.
                 task = backend.book_queue.get_task(task_id)
@@ -983,7 +982,6 @@ def _sync_request_db_on_terminal(task_id: str, status: QueueStatus) -> bool:
                         request_routes._send_group_status_notifications(request_db, user_db, req_id, "failed")
                     except Exception as _notify_exc:
                         logger.warning("Group notification failed for request #%s: %s", req_id, _notify_exc)
-                    request_routes._notify_needs_action(request_db, user_db, req_id)
     except Exception as exc:
         logger.warning("Failed to sync request_db for task %s: %s", task_id, exc)
     return retried

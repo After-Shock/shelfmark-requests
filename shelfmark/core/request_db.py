@@ -987,7 +987,7 @@ class RequestDB:
     ) -> Optional[Dict[str, Any]]:
         """Atomically update every non-cancelled member of a request group.
 
-        series_pack_offer: pack title to offer, "" to clear, None to leave as is.
+        A series pack offer belongs only to the search that produced this status.
         """
         if status not in _VALID_STATUSES:
             raise ValueError(f"Invalid status: {status}")
@@ -1012,9 +1012,8 @@ class RequestDB:
                 if download_task_id is not None:
                     sets.append("download_task_id = ?")
                     params.append(download_task_id)
-                if series_pack_offer is not None:
-                    sets.append("series_pack_offer = ?")
-                    params.append(series_pack_offer or None)
+                sets.append("series_pack_offer = ?")
+                params.append((series_pack_offer or None) if status == "failed" else None)
                 sets.append(
                     "completed_at = CURRENT_TIMESTAMP" if status in _TERMINAL_STATUSES else "completed_at = NULL"
                 )

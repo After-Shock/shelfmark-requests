@@ -119,7 +119,7 @@ def _triage(env, **kw):
 def test_ebook_report_goes_to_needs_action_with_push(env):
     rep, push, sff, _ = _triage(env, library="calibre", content_type="ebook")
     assert rep["status"] == "needs_action" and "Ebook" in rep["resolution_note"]
-    assert push.call_args[0][2] == "Report Needs Manual Action"
+    assert push.call_args[0][2] == "Report Needs Review"
     sff.assert_not_called()
 
 

@@ -96,10 +96,10 @@ def _wait_for_abs(title: str, author: Optional[str], seconds: float) -> bool:
 def _scan_abs_then_remove_torrent(
     client: DownloadClient, download_id: str, title: str, author: Optional[str]
 ) -> None:
-    """Wait for Audiobookshelf to list the imported book, then drop the torrent and its files.
+    """Wait for Audiobookshelf to list the book, then ask the client to clean up if eligible.
 
-    The book is already copied into the library, so the torrent's own copy is only
-    seed data. If ABS never lists the book, keep the torrent so nothing is lost.
+    qBittorrent keeps private and unowned torrents even after a successful import.
+    If ABS never lists the book, keep the torrent so nothing is lost.
     """
     # ABS's folder watcher normally adds the book within seconds. A full library scan
     # started before then works from a stale item list (and takes minutes over NFS),

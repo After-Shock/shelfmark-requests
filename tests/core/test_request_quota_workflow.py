@@ -207,16 +207,13 @@ def test_admins_are_unlimited(client):
     client.pushover.assert_not_called()
 
 
-def test_failure_pushes_needs_action_but_series_pack_does_not(dbs):
+def test_failure_does_not_push_needs_action_or_duplicate_pack_alerts(dbs):
     requests, users = dbs
     req, _ = requests.create_or_join_request(user_id=1, title="Lost Book", content_type="ebook")
     with patch.object(request_routes, "_send_pushover") as pushover, \
             patch.object(request_routes, "_send_group_status_notifications"):
         request_routes._set_request_status(requests, users, req["id"], "failed", admin_note="Not found")
-        pushover.assert_called_once()
-        assert pushover.call_args.args[2:] == ("Request Needs Manual Action", "Not found")
-
-        pushover.reset_mock()
+        pushover.assert_not_called()
         request_routes._set_request_status(requests, users, req["id"], "failed", series_pack_offer="Pack")
         pushover.assert_not_called()
 

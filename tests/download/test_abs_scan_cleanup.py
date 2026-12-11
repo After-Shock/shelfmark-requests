@@ -1,10 +1,14 @@
-"""Audiobook torrents: scan Audiobookshelf after import, then remove the torrent."""
+"""After Audiobookshelf import, clean up only confirmed public, Shelfmark-owned torrents."""
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from shelfmark.core.models import DownloadTask
 from shelfmark.release_sources.audiobookbay.handler import AudiobookBayHandler  # loads sources first, as the app does
 from shelfmark.download.clients import base_handler
+from shelfmark.download.clients.qbittorrent import QBittorrentClient
 
 MOD = "shelfmark.download.clients.base_handler"
 
@@ -61,3 +65,27 @@ def test_cleanup_starts_scan_only_for_imported_audiobook_torrents():
             abs_client.is_configured.return_value = True
             handler.post_process_cleanup(task, success=success)
         assert thread.call_count == expected, (content_type, success)
+
+
+@pytest.mark.parametrize(("metadata", "remove"), [
+    ({"private": False}, True),
+    ({"isPrivate": False}, True),
+    ({"private": True}, False),
+    ({"private": True, "isPrivate": False}, False),
+    ({"private": False, "isPrivate": True}, False),
+    ({"private": False, "tracker": "https://t.myanonamouse.net/announce"}, False),
+    ({"private": False, "tags": ""}, False),
+    ({}, False),
+])
+def test_abs_import_respects_qbittorrent_privacy(metadata, remove):
+    client = QBittorrentClient.__new__(QBittorrentClient)
+    client._client = MagicMock()
+    client._primary_hashes = {}
+    torrent = SimpleNamespace(**{"hash": "abc", "tags": "shelfmark", **metadata})
+    with patch.object(client, "_resolve_torrent", return_value=(torrent, None)), \
+            patch.object(base_handler, "_wait_for_abs", return_value=True):
+        base_handler._scan_abs_then_remove_torrent(client, "abc", "Book", "Author")
+    if remove:
+        client._client.torrents_delete.assert_called_once_with(torrent_hashes="abc", delete_files=True)
+    else:
+        client._client.torrents_delete.assert_not_called()

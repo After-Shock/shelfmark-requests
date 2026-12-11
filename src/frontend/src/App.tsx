@@ -40,6 +40,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { DEFAULT_LANGUAGES, DEFAULT_SUPPORTED_FORMATS } from './data/languages';
 import { buildSearchQuery } from './utils/buildSearchQuery';
 import { getRequestOutcomeMessage } from './utils/requestOutcome';
+import { hasReleaseOffer } from './utils/requestDisplay';
 import type { MediaReport } from './types';
 import type { ReportAction } from './services/api';
 import { withBasePath } from './utils/basePath';
@@ -152,6 +153,8 @@ function App() {
     refreshRequests,
   } = useRequests({ enabled: requestsEnabled });
 
+  const requestBadgeCount = isAdmin ? bookRequests.filter(hasReleaseOffer).length : requestCounts.unviewed ?? 0;
+
   // Wrap approve/deny handlers to show toast notifications
   const handleApproveWithToast = useCallback(async (requestId: number) => {
     try {
@@ -241,12 +244,12 @@ function App() {
       try {
         const { markRequestsViewed } = await import('./services/api');
         await markRequestsViewed();
-        // Refresh counts to update badge
-        refreshRequests();
       } catch (error) {
         console.error('Failed to mark requests as viewed:', error);
       }
     }
+    // The server filters expired and consumed offers locally without repeating searches.
+    if (requestsEnabled) await refreshRequests();
   }, [isAdmin, requestsEnabled, refreshRequests]);
 
   // UI state
@@ -701,7 +704,7 @@ function App() {
         onContentTypeChange={setContentType}
         onRequestsClick={requestsEnabled ? handleOpenRequestsSidebar : undefined}
         onCommandPaletteClick={() => setPaletteOpen(true)}
-        requestCounts={requestsEnabled ? requestCounts : undefined}
+        requestBadgeCount={requestsEnabled ? requestBadgeCount : 0}
       />
 
       <AdvancedFilters

@@ -19,7 +19,7 @@ _request_db = None
 _user_db: Optional[UserDB] = None
 
 _PUSH_HEADINGS = {
-    "needs_action": "Report Needs Manual Action",
+    "needs_action": "Report Needs Review",
     "awaiting_approval": "Report Fix Ready to Approve",
 }
 _METADATA_TYPES = ("wrong_cover", "wrong_details")

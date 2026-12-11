@@ -307,13 +307,6 @@ def _send_pushover(req: dict, user_db: UserDB, heading: str, note: str | None = 
         logger.warning(f"Failed to send Pushover notification for request #{req.get('id')}: {e}")
 
 
-def _notify_needs_action(request_db: RequestDB, user_db: UserDB, request_id: int) -> None:
-    """Pushover the admin that a request failed and is waiting in Needs action."""
-    req = request_db.get_request(request_id)
-    if req and req.get("status") == "failed":
-        _send_pushover(req, user_db, "Request Needs Manual Action", req.get("admin_note") or None)
-
-
 def _notify_admin(
     req: dict, user_db: UserDB, event: str, heading: str, note: str, pushover: bool = True,
 ) -> None:
@@ -596,7 +589,6 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
             logger.info(f"Request created: #{req['id']} '{title}' by user {db_user_id}")
             _send_discord_new_request(req, user_db)
             if req["status"] in ("pending", "approved"):
-                # Requests are approved automatically; failures land in Needs action.
                 req = _auto_approve_request(request_db, user_db, req)
             else:
                 _broadcast_request_update(req)
@@ -979,7 +971,7 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
         req = request_db.get_request(request_id)
         if not req:
             return jsonify({"error": "Request not found"}), 404
-        if not req.get("series_pack_offer"):
+        if req.get("status") != "failed" or not req.get("series_pack_offer"):
             return jsonify({"error": "No series pack is on offer for this request"}), 409
         admin_user_id = _get_db_user_id()
 
@@ -1039,9 +1031,12 @@ def _set_request_status(
             _send_group_status_notifications(request_db, user_db, request_id, status)
         if status == "fulfilled" and updated and notify_discord:
             _send_discord_book_available(updated)
-        # A series pack offer sends its own "Series Pack Available" alert.
-        if status == "failed" and not kwargs.get("series_pack_offer"):
-            _notify_needs_action(request_db, user_db, request_id)
+        # Series packs send their own alert. Keep private matches out of the payload.
+        if status == "failed" and updated and not updated.get("series_pack_offer"):
+            owner = mam.account()
+            review = mam.tracker.review_for(owner, updated) if owner else None
+            if review and review["hits"]:
+                _send_pushover(updated, user_db, "Request Needs Manual Action")
 
 
 def _queue_next_release(request_db: RequestDB, request_id: int) -> bool:
@@ -1342,7 +1337,7 @@ def find_release_candidates(
     on_miss receives the failure note only after a complete search with no matching releases.
     allow_series_pack: None never falls back to series packs; True takes a pack of the
     book's series when no release of the book itself exists; False returns only the first
-    such pack (series_pack=True, not filtered by excluded_ids) so the caller can offer it.
+    eligible pack (series_pack=True) so the caller can offer it.
     """
     from dataclasses import asdict
     from itertools import zip_longest
@@ -1393,9 +1388,7 @@ def find_release_candidates(
         pool = searched_releases + _search_all(f"{book.series_name} {author}".strip())
         all_releases = [r for r in pool if r.source != "direct_download" and _release_is_series_pack(book, r)]
         series_pack = bool(all_releases)
-        if series_pack and not allow_series_pack:
-            all_releases, excluded_ids = all_releases[:1], set()
-        elif series_pack:
+        if series_pack and allow_series_pack:
             logger.info(
                 "%s: no release of '%s' on its own; using series pack '%s'",
                 log_ref, book.title, all_releases[0].title,
@@ -1428,6 +1421,8 @@ def find_release_candidates(
         source_id = release_data.get("source_id", "")
         if source_id in seen_source_ids:
             continue
+        if series_pack and (not source_id or release_data.get("seeders") in (0, "0")):
+            continue
         seen_source_ids.add(source_id)
         release_data["author"] = book.authors[0] if book.authors else None
         release_data["year"] = str(book.publish_year) if book.publish_year else None
@@ -1438,7 +1433,7 @@ def find_release_candidates(
         release_data["series_pack"] = series_pack
         release_data["isbn"] = book.isbn_13 or book.isbn_10 or None
         candidates.append(release_data)
-        if len(candidates) >= _MAX_RELEASE_ATTEMPTS:
+        if (series_pack and not allow_series_pack) or len(candidates) >= _MAX_RELEASE_ATTEMPTS:
             break
     return candidates, None
 

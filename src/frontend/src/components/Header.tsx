@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, forwardRef, useImperativeHandle } from 'react';
 import { SearchBar, SearchBarHandle } from './SearchBar';
-import { ContentType, RequestCounts } from '../types';
+import { ContentType } from '../types';
 import { withBasePath } from '../utils/basePath';
 
 const shortcutLabel = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
@@ -40,7 +40,7 @@ interface HeaderProps {
   onContentTypeChange?: (type: ContentType) => void;
   onRequestsClick?: () => void;
   onCommandPaletteClick?: () => void;
-  requestCounts?: RequestCounts;
+  requestBadgeCount?: number;
   onAccountClick?: () => void;
   theme?: 'light' | 'dark';
   onThemeToggle?: () => void;
@@ -71,17 +71,12 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(({
   onContentTypeChange,
   onRequestsClick,
   onCommandPaletteClick,
-  requestCounts,
+  requestBadgeCount = 0,
   onAccountClick,
   theme = 'dark',
   onThemeToggle,
 }, ref) => {
   const searchBarRef = useRef<SearchBarHandle>(null);
-  // Users see unviewed updates; admins (no unviewed count) see failed requests plus waiting reports.
-  const requestBadgeCount = requestCounts
-    ? requestCounts.unviewed ?? (requestCounts.failed + (requestCounts.reports_needing_action ?? 0))
-    : 0;
-
   useImperativeHandle(ref, () => ({
     submitSearch: () => {
       searchBarRef.current?.submit();
@@ -235,7 +230,9 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(({
               <span
                 className="absolute -top-1 -right-1 text-white text-[0.55rem] font-bold rounded-full w-3.5 h-3.5 flex items-center justify-center"
                 style={{ backgroundColor: '#FE9A76' }}
-                title={`${requestBadgeCount} ${requestCounts?.unviewed !== undefined ? 'new update' : 'item needing action'}${requestBadgeCount > 1 ? 's' : ''}`}
+                title={isAdmin
+                  ? `${requestBadgeCount} request${requestBadgeCount > 1 ? 's' : ''} with a release to review`
+                  : `${requestBadgeCount} new update${requestBadgeCount > 1 ? 's' : ''}`}
               >
                 {requestBadgeCount}
               </span>

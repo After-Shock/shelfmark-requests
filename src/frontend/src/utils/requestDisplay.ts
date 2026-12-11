@@ -1,3 +1,9 @@
+import type { BookRequest } from '../types';
+
+// A failed search alone has no release to approve. Private hits are scoped to the viewer by the API.
+export const hasReleaseOffer = (req: BookRequest): boolean =>
+  req.status === 'failed' && Boolean(req.series_pack_offer?.trim() || req.mam_review?.hits.length);
+
 export const formatRelativeTime = (dateString: string): string => {
   const date = new Date(dateString + (dateString.endsWith('Z') ? '' : 'Z'));
   const now = new Date();

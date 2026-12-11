@@ -273,6 +273,19 @@ def test_solo_release_wins_over_a_series_pack():
     assert alerts == []
 
 
+def test_unavailable_series_packs_are_not_offered(monkeypatch):
+    from shelfmark.core import request_routes
+
+    book, pack, _ = _riley()
+    monkeypatch.setattr(request_routes, "_failed_release_ids", {999: {pack.source_id}})
+    queued, _, alerts = _run_auto_download(book, [pack])
+    assert not queued and not alerts
+    monkeypatch.setattr(request_routes, "_failed_release_ids", {})
+    pack.seeders = 0
+    queued, _, alerts = _run_auto_download(book, [pack])
+    assert not queued and not alerts
+
+
 def test_series_pack_waits_for_the_admin():
     book, pack, _ = _riley()
     queued, statuses, alerts = _run_auto_download(book, [pack])

@@ -4,7 +4,7 @@ import { deleteBookRequest, ReportAction } from '../services/api';
 import { theme } from '../theme';
 import { formatQuotaLeft } from '../utils/requestOutcome';
 import { PROBLEM_LABELS, reportStatusText } from '../utils/reportOutcome';
-import { formatRelativeTime } from '../utils/requestDisplay';
+import { formatRelativeTime, hasReleaseOffer } from '../utils/requestDisplay';
 import { MamReview } from './MamReview';
 import { BookThumbnail } from './shared/BookThumbnail';
 
@@ -27,7 +27,7 @@ interface RequestsSidebarProps {
   quota?: RequestQuota | null;
   /** The viewer's own reports (non-admins). */
   reports?: MediaReport[];
-  /** Admin queue: needs_action, awaiting_approval and fixed reports. */
+  /** Open admin reports and recently fixed reports. */
   adminReports?: MediaReport[];
   /** Server count of reports waiting on the admin; shown even before the report list loads. */
   reportsNeedingAction?: number;
@@ -37,8 +37,7 @@ interface RequestsSidebarProps {
   onReportAction?: (reportId: number, action: ReportAction) => Promise<void>;
 }
 
-type FilterTab = 'needs_action' | 'all' | 'prerelease' | 'pending' | 'history';
-// Failed requests wait for the admin: the admin's Needs action tab, the user's Active tab.
+type FilterTab = 'needs_action' | 'reports' | 'all' | 'prerelease' | 'pending' | 'history';
 const HISTORY_STATUSES: RequestStatus[] = ['fulfilled', 'denied', 'cancelled'];
 // Active = approved and in progress; pending/pre-release/history each have their own tab
 const ACTIVE_STATUSES: RequestStatus[] = ['approved', 'downloading', 'no_sources_requested'];
@@ -47,10 +46,10 @@ const REPORT_WAITING: MediaReport['status'][] = ['needs_action', 'awaiting_appro
 const FILE_PROBLEMS: MediaReport['problem_type'][] = ['wrong_language', 'wrong_edition', 'broken_file', 'audio_problem'];
 const UNDO_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const ADMIN_REPORT_LABELS: Record<string, string> = {
-  awaiting_approval: 'Awaiting approval', needs_action: 'Needs action', fixing: 'Fixing…', fixed: 'Fixed',
+  awaiting_approval: 'Awaiting approval', needs_action: 'Needs review', fixing: 'Fixing…', fixed: 'Fixed',
 };
 const TAB_LABELS: Record<FilterTab, string> = {
-  needs_action: 'Needs action', all: 'Active', prerelease: 'Pre-release', pending: 'Pending', history: 'History',
+  needs_action: 'Needs action', reports: 'Reports', all: 'Active', prerelease: 'Pre-release', pending: 'Pending', history: 'History',
 };
 
 const formatResetDay = (iso: string): string => {
@@ -140,13 +139,16 @@ export const RequestsSidebar = ({
   const tabs: FilterTab[] = [
     ...(isAdmin ? ['needs_action' as const] : []),
     'all',
+    ...(isAdmin ? ['reports' as const] : []),
     'prerelease',
     'history',
     // Requests are approved automatically; the tab only remains for older pending ones.
     ...(hasPending || filter === 'pending' ? ['pending' as const] : []),
   ];
-  const waitingReports = adminReports.filter((r) => REPORT_WAITING.includes(r.status));
-  const needsActionCount = requests.filter((r) => r.status === 'failed').length + (reportsNeedingAction ?? waitingReports.length);
+  const tabCounts: Partial<Record<FilterTab, number>> = {
+    needs_action: requests.filter(hasReleaseOffer).length,
+    reports: reportsNeedingAction ?? adminReports.filter((r) => REPORT_WAITING.includes(r.status)).length,
+  };
   const [busyReportIds, setBusyReportIds] = useState<Set<number>>(new Set());
   const [denyNoteId, setDenyNoteId] = useState<number | null>(null);
   const [denyNote, setDenyNote] = useState('');
@@ -173,11 +175,12 @@ export const RequestsSidebar = ({
 
   // Filter requests based on active tab
   const filteredRequests = requests.filter((req) => {
-    if (filter === 'needs_action') return req.status === 'failed';
+    if (filter === 'needs_action') return isAdmin && hasReleaseOffer(req);
+    if (filter === 'reports') return false;
     if (filter === 'prerelease') return req.status === 'prerelease_requested';
     if (filter === 'pending') return req.status === 'pending';
     if (filter === 'history') return HISTORY_STATUSES.includes(req.status);
-    return ACTIVE_STATUSES.includes(req.status) || (!isAdmin && req.status === 'failed');
+    return ACTIVE_STATUSES.includes(req.status) || (req.status === 'failed' && (!isAdmin || !hasReleaseOffer(req)));
   }).sort((a, b) => {
     if (filter !== 'history') return 0;
     const aTime = new Date(normalizeTimestamp(a.completed_at || a.updated_at)).getTime();
@@ -185,8 +188,8 @@ export const RequestsSidebar = ({
     return bTime - aTime;
   });
 
-  // Admin report lists: waiting ones under Needs action, recently fixed (undoable) under History.
-  const tabReports: MediaReport[] = !isAdmin ? [] : filter === 'needs_action' ? waitingReports
+  const tabReports: MediaReport[] = !isAdmin ? [] : filter === 'reports'
+    ? adminReports.filter((r) => REPORT_WAITING.includes(r.status) || r.status === 'fixing')
     : filter === 'history'
       ? adminReports.filter((r) => r.status === 'fixed'
         && Date.now() - new Date(normalizeTimestamp(r.updated_at)).getTime() < UNDO_WINDOW_MS)
@@ -282,7 +285,6 @@ export const RequestsSidebar = ({
   };
 
   const handleClearFulfilled = async () => {
-    // Clear all completed requests (fulfilled, denied, cancelled); failed ones still need the admin
     const clearableRequests = requests.filter((r) => HISTORY_STATUSES.includes(r.status));
 
     // Delete all clearable requests in parallel using the API directly,
@@ -407,7 +409,9 @@ export const RequestsSidebar = ({
   };
 
   const renderRequestItem = (req: BookRequest) => {
-    const statusStyle = isAdmin && req.status === 'failed' ? FAILED_ADMIN_STYLE : STATUS_STYLES[req.status];
+    const hasOffer = isAdmin && hasReleaseOffer(req);
+    const statusStyle = hasOffer ? { ...STATUS_STYLES.approved, label: 'Release available' }
+      : isAdmin && req.status === 'failed' ? FAILED_ADMIN_STYLE : STATUS_STYLES[req.status];
     const isPending = req.status === 'pending';
     const isPrerelease = req.status === 'prerelease_requested';
     const selectedStatus = getSelectedStatus(req);
@@ -416,8 +420,8 @@ export const RequestsSidebar = ({
     const isRetryable = req.status === 'failed' || req.status === 'cancelled' || req.status === 'denied' || req.status === 'downloading' || req.status === 'approved';
     // Show "Mark Completed" for any non-fulfilled/non-cancelled request
     const canMarkCompleted = req.status !== 'fulfilled' && req.status !== 'cancelled';
-    // Admins can also dismiss (hide) a failed request from Needs action.
-    const canDismiss = isAdmin && filter === 'needs_action' && req.status === 'failed';
+    const canDismiss = isAdmin && req.status === 'failed';
+    const deleteLabel = canDismiss ? `Dismiss from ${TAB_LABELS[filter]}` : 'Remove from history';
     const canDelete = (filter === 'history' && isHistoryItem) || canDismiss;
 
     return (
@@ -432,8 +436,8 @@ export const RequestsSidebar = ({
             type="button"
             onClick={() => onDelete(req.id)}
             className="absolute top-1 right-1 z-10 flex h-8 w-8 items-center justify-center rounded-full transition-colors text-gray-500 hover:text-red-600 hover:bg-red-100 dark:hover:bg-red-900/30"
-            title={canDismiss ? 'Dismiss from Needs action' : 'Remove from history'}
-            aria-label={canDismiss ? 'Dismiss from Needs action' : 'Remove from history'}
+            title={deleteLabel}
+            aria-label={deleteLabel}
           >
             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -478,9 +482,9 @@ export const RequestsSidebar = ({
             )}
 
             {/* Admin note */}
-            {!!req.admin_note && (
+            {!!req.admin_note && !(hasOffer && req.mam_review) && (
               <p
-                className={`text-xs mt-1 ${req.status === 'failed' && isAdmin ? 'text-red-600 dark:text-red-400 font-medium' : 'text-gray-500 dark:text-gray-400 italic'}`}
+                className={`text-xs mt-1 ${req.status === 'failed' && isAdmin && !hasOffer ? 'text-red-600 dark:text-red-400 font-medium' : 'text-gray-500 dark:text-gray-400 italic'}`}
                 title={req.admin_note}
               >
                 {req.admin_note}
@@ -488,7 +492,7 @@ export const RequestsSidebar = ({
             )}
             {!isAdmin && req.status === 'failed' && (
               <p className="text-xs mt-1 text-amber-700 dark:text-amber-300">
-                We couldn&apos;t get this one automatically. The admin has been notified and will look into it.
+                We couldn&apos;t get this one automatically. Your request is still open.
               </p>
             )}
 
@@ -527,7 +531,7 @@ export const RequestsSidebar = ({
             )}
 
             {isAdmin && req.status === 'failed' && req.mam_review && (
-              <MamReview key={req.updated_at} requestId={req.id} review={req.mam_review} />
+              <MamReview key={req.updated_at} requestId={req.id} review={req.mam_review} onRefresh={onRefresh} />
             )}
 
             {/* Status badge + admin actions */}
@@ -584,7 +588,7 @@ export const RequestsSidebar = ({
               )}
 
               {/* Series pack offer: the book has no release of its own */}
-              {isAdmin && req.series_pack_offer && onSeriesPack && (
+              {hasOffer && req.series_pack_offer && onSeriesPack && (
                 <div className="flex flex-col gap-1 rounded-lg bg-amber-500/10 px-2 py-1.5">
                   <p className="text-xs text-amber-800 dark:text-amber-200">
                     Not available on its own. Grab the whole series pack <span className="font-medium">{req.series_pack_offer}</span>?
@@ -793,7 +797,7 @@ export const RequestsSidebar = ({
         </div>
 
         {/* Filter Tabs */}
-        <div className="flex gap-1 px-4 pt-3 pb-1">
+        <div className="flex flex-wrap gap-1 px-4 pt-3 pb-1">
           {tabs.map((tab) => (
             <button
               key={tab}
@@ -806,7 +810,7 @@ export const RequestsSidebar = ({
               }`}
               style={filter === tab ? { backgroundColor: theme.button.primary } : {}}
             >
-              {TAB_LABELS[tab]}{tab === 'needs_action' && needsActionCount > 0 ? ` (${needsActionCount})` : ''}
+              {TAB_LABELS[tab]}{tabCounts[tab] ? ` (${tabCounts[tab]})` : ''}
             </button>
           ))}
         </div>
@@ -826,13 +830,14 @@ export const RequestsSidebar = ({
           )}
           {filteredRequests.length === 0 && tabReports.length === 0 && myReports.length === 0 && (
             <div className="text-center text-sm opacity-70 mt-8">
-              {filter === 'needs_action' ? 'Nothing needs your attention' : `No requests${filter !== 'all' ? ` (${TAB_LABELS[filter].toLowerCase()})` : ''}`}
+              {filter === 'needs_action' ? 'No releases awaiting approval'
+                : filter === 'reports' ? 'No open reports' : `No requests${filter !== 'all' ? ` (${TAB_LABELS[filter].toLowerCase()})` : ''}`}
             </div>
           )}
         </div>
 
         {/* Keep the regular-user Pre-release tab view-only. */}
-        {(isAdmin || filter !== 'prerelease') && (
+        {filter !== 'reports' && (isAdmin || filter !== 'prerelease') && (
           <div
             className="p-3 border-t flex items-center justify-center"
             style={{

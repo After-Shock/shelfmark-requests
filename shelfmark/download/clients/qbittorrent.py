@@ -710,9 +710,13 @@ class QBittorrentClient(DownloadClient):
             # The tracker is authoritative for private seeding obligations. A completed
             # import, local elapsed time or a stalled swarm never releases them.
             torrent, error = self._resolve_torrent(download_id)
+            # qBittorrent versions use different names. Missing or conflicting
+            # privacy flags must never authorize deleting the original files.
+            privacy = [getattr(torrent, key) for key in ("private", "isPrivate", "is_private")
+                       if hasattr(torrent, key)]
             if (error or not torrent
                     or _OWNER_TAG not in _normalize_tags(getattr(torrent, "tags", None))
-                    or getattr(torrent, "isPrivate", None) is not False
+                    or not privacy or any(flag is not False for flag in privacy)
                     or getattr(torrent, "state", None) in _METADATA_DOWNLOAD_STATES
                     or "myanonamouse.net" in str(getattr(torrent, "tracker", "")).lower()):
                 logger.info("Keeping torrent because public status and ownership could not be confirmed")

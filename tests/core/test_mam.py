@@ -64,7 +64,35 @@ def test_search_only_once_and_only_matching_category(api, kind, category):
     assert kwargs["cookies"] == {"mam_id": "private-session"}
     assert kwargs["json"]["tor"]["main_cat"] == [category]
     assert kwargs["json"]["tor"]["text"] == "North Jane Reader"
+    assert kwargs["json"]["tor"]["searchType"] == "active"
     assert "dlLink" not in kwargs["json"]
+
+
+def test_no_offer_for_inactive_results_or_paused_accounts(api):
+    api.return_value.json.return_value = {"data": [dict(ROW, seeders="0"), dict(ROW, id=124)]}
+    owner = mam.account()
+    mam.tracker.prepare_review(owner, BOOK, BOOK["admin_note"])
+    assert [h["id"] for h in mam.tracker.review_for(owner, BOOK)["hits"]] == ["124"]
+    mam.tracker.rejected = owner.key
+    assert not mam.tracker.review_for(owner, BOOK)["hits"]
+    assert mam.tracker.download(owner, BOOK, "124") is None
+    api.assert_called_once()
+
+
+def test_only_cached_usable_offer_notifies_admin_without_tracker_info(api, monkeypatch):
+    db, send = Mock(), Mock()
+    db.get_request.return_value = db.update_request_status.return_value = BOOK
+    monkeypatch.setattr(request_routes, "_send_pushover", send)
+    monkeypatch.setattr(request_routes, "_broadcast_request_update", Mock())
+    monkeypatch.setattr(request_routes, "_send_group_status_notifications", Mock())
+    owner = mam.account()
+    mam.tracker.prepare_review(owner, BOOK, BOOK["admin_note"])
+    request_routes._set_request_status(db, None, BOOK["id"], "failed")
+    send.assert_called_once_with(BOOK, None, "Request Needs Manual Action")
+    mam.tracker.reviews.invalidate(str(BOOK["id"]))
+    request_routes._set_request_status(db, None, BOOK["id"], "failed")
+    send.assert_called_once()
+    api.assert_called_once()
 
 
 @pytest.mark.parametrize("code", [302, 401, 403, 429, 503])

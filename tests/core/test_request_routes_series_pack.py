@@ -46,3 +46,10 @@ def test_nothing_to_accept_without_an_offer():
     assert resp.status_code == 409
     request_db.update_request_status.assert_not_called()
     thread_cls.assert_not_called()
+
+
+def test_cannot_accept_a_stale_offer_after_a_status_change():
+    resp, request_db, thread_cls = _post({"accept": True}, request={**OFFERED, "status": "approved"})
+    assert resp.status_code == 409
+    request_db.update_request_status.assert_not_called()
+    thread_cls.assert_not_called()

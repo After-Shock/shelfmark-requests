@@ -79,7 +79,7 @@ def _parse_results(payload, category):
             continue
         tid = _number(row.get("id"))
         title = _text(row.get("title")) or _text(row.get("name"))
-        if not tid or not title:
+        if not tid or not title or ("seeders" in row and not _number(row["seeders"])):
             continue
         authors = row.get("author_info")
         if isinstance(authors, str):
@@ -226,6 +226,10 @@ class Tracker:
             review = entry[2]
             if not review["hits"]:
                 return review
+            try:
+                self._check_available(owner)
+            except TrackerError as exc:
+                return {"hits": [], "error": str(exc)}
             hits = [h for h in review["hits"] if not self.claims.get(f"{owner.key}:{h['id']}")]
             return {"hits": hits} if hits else None
         return None

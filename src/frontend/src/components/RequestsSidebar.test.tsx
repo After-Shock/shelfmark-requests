@@ -13,14 +13,14 @@ vi.mock('react', async (importOriginal) => {
 });
 
 const noop = async () => {};
-function render(status: RequestStatus, isAdmin: boolean) {
+function render(status: RequestStatus, isAdmin: boolean, extra: Partial<BookRequest> = {}) {
   return renderToStaticMarkup(<RequestsSidebar
     isOpen onClose={() => {}} isAdmin={isAdmin} onReportProblem={() => {}}
     requests={[{ id: 1, title: 'Future book', status, content_type: 'ebook',
-      created_at: '2026-11-01', updated_at: '2026-11-01' } as BookRequest]}
+      created_at: '2026-11-01', updated_at: '2026-11-01', ...extra } as BookRequest]}
     onApprove={noop} onDeny={noop} onRetry={noop} onActivatePrerelease={noop}
     onMoveToPrerelease={noop} onSetStatus={noop} onDelete={noop}
-    onMarkCompleted={noop} onRefresh={noop}
+    onMarkCompleted={noop} onRefresh={noop} onSeriesPack={noop}
   />);
 }
 
@@ -88,20 +88,47 @@ describe('pre-release permissions', () => {
 });
 
 describe('needs action', () => {
-  it('lists failed requests in the admin Needs action tab, where they can be dismissed', () => {
+  const hit = { id: '12', title: 'Book', author: 'A', language: 'eng', formats: 'epub',
+    seeders: 2, size: 100, free: false, vip: false };
+
+  it.each([
+    { series_pack_offer: 'Book series' },
+    { mam_review: { hits: [hit, { ...hit, id: '13' }] } },
+  ])('counts a request with a release once and offers it to the admin', (offer) => {
     tab.value = 'needs_action';
-    const html = render('failed', true);
+    const html = render('failed', true, offer);
     expect(html).toContain('Future book');
     expect(html).toContain('Needs action (1)');
     expect(html).toContain('aria-label="Dismiss from Needs action"');
-    expect(html).toContain('>Failed<');
-    tab.value = 'history';
-    expect(render('failed', true)).not.toContain('Future book');
+    expect(html).toContain('>Release available<');
+    expect(html).toContain(offer.series_pack_offer ? 'Grab Series' : 'Review matches (2)');
+    tab.value = 'all';
+    expect(render('failed', true, offer)).not.toContain('Future book');
+    expect(render('approved', true, offer)).not.toContain('Needs action (');
+  });
+
+  it.each([
+    {}, { series_pack_offer: '  ' }, { mam_review: { hits: [] } },
+    { mam_review: { hits: [], error: 'Search paused' } },
+  ])('keeps failed requests without an offer retryable in Active', (extra) => {
+    tab.value = 'needs_action';
+    const empty = render('failed', true, extra);
+    expect(empty).not.toContain('Future book');
+    expect(empty).not.toContain('Needs action (');
+    expect(empty).toContain('No releases awaiting approval');
+    tab.value = 'all';
+    const active = render('failed', true, extra);
+    expect(active).toContain('Future book');
+    expect(active).toContain('>Failed<');
+    expect(active).toContain('Retry');
+    expect(active).toContain('aria-label="Dismiss from Active"');
+    expect(active).not.toContain('Grab Series');
   });
 
   it('opens on Needs action for admins and Active for users', () => {
     tab.value = 'default';
-    expect(render('failed', true)).toContain('Future book');
+    expect(render('failed', true, { series_pack_offer: 'Series' })).toContain('Future book');
+    expect(render('failed', true)).not.toContain('Future book');
     expect(render('approved', true)).not.toContain('Future book');
     expect(render('approved', false)).toContain('Future book');
   });
@@ -111,7 +138,7 @@ describe('needs action', () => {
     const html = render('failed', false);
     expect(html).toContain('Future book');
     expect(html).toContain('Needs review');
-    expect(html).toContain('The admin has been notified');
+    expect(html).toContain('Your request is still open');
     expect(html).not.toContain('Needs action');
     expect(html).not.toContain('aria-label="Remove from history"');
   });
@@ -161,16 +188,21 @@ describe('reports', () => {
     expect(renderReports(false, [report('fixed', 'wrong_language')])).not.toContain('Still wrong?');
   });
 
-  it('gives admins Approve, Retry and Dismiss in Needs action', () => {
+  it('keeps report actions and counts in Reports', () => {
     tab.value = 'needs_action';
+    const empty = renderReports(true, [], [report('needs_action')]);
+    expect(empty).not.toContain('Reported book');
+    expect(empty).not.toContain('Needs action (');
+    expect(empty).toContain('Reports (1)');
+    tab.value = 'reports';
     const html = renderReports(true, [], [report('awaiting_approval'), { ...report('needs_action'), id: 8 }]);
-    expect(html).toContain('Needs action (2)');
+    expect(html).toContain('Reports (2)');
     expect(html).toContain('>Approve<');
     expect(html).toContain('>Retry<');
     expect(html.match(/>Dismiss</g)).toHaveLength(2);
   });
 
-  it('counts server-reported reports in the Needs action tab before the list loads', () => {
+  it('counts waiting reports separately before the list loads', () => {
     tab.value = 'all';
     const html = renderToStaticMarkup(<RequestsSidebar
       isOpen onClose={() => {}} isAdmin reportsNeedingAction={3}
@@ -178,7 +210,8 @@ describe('reports', () => {
       onApprove={noop} onDeny={noop} onRetry={noop} onActivatePrerelease={noop}
       onMoveToPrerelease={noop} onSetStatus={noop} onDelete={noop} onMarkCompleted={noop} onRefresh={noop}
     />);
-    expect(html).toContain('Needs action (4)');
+    expect(html).toContain('Reports (3)');
+    expect(html).not.toContain('Needs action (');
   });
 
   it('gives admins Undo on recently fixed reports in History', () => {
