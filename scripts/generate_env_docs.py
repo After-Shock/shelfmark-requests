@@ -178,12 +178,6 @@ def _generate_bootstrap_env_docs() -> List[str]:
             "type": "boolean",
             "default": "false",
         },
-        {
-            "name": "ONBOARDING",
-            "description": "Show the onboarding wizard on first run. Set to false to skip (useful for ephemeral storage).",
-            "type": "boolean",
-            "default": "true",
-        },
     ]
 
     lines = [
@@ -222,7 +216,6 @@ def generate_env_docs() -> str:
     """Generate markdown documentation for all environment variables."""
     # Import settings modules to ensure all settings are registered
     import shelfmark.config.settings  # noqa: F401
-    import shelfmark.release_sources.irc.settings  # noqa: F401
     import shelfmark.release_sources.prowlarr.settings  # noqa: F401
     import shelfmark.metadata_providers.hardcover  # noqa: F401
     import shelfmark.metadata_providers.openlibrary  # noqa: F401
@@ -253,7 +246,7 @@ def generate_env_docs() -> str:
     lines = [
         "# Environment Variables",
         "",
-        "This document lists all configuration options that can be set via environment variables.",
+        "This reference covers bootstrap variables and environment overrides for the settings registered by the generator.",
         "",
         "> **Auto-generated** - Do not edit manually. Run `python scripts/generate_env_docs.py` to regenerate.",
         "",
@@ -371,7 +364,7 @@ def _generate_tab_docs(tab, group_prefix: Optional[str] = None) -> List[str]:
         lines.append("")
 
         if field.description:
-            lines.append(field.description)
+            lines.append(field.description.rstrip())
             lines.append("")
 
         lines.append(f"- **Type:** {get_field_type_name(field)}")

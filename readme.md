@@ -1,227 +1,26 @@
-# 📚 Shelfmark: Book Downloader
+# Shelfmark Requests
 
-Formerly *Calibre Web Automated Book Downloader (CWABD)*
+This fork of [Shelfmark](https://github.com/calibrain/shelfmark) is a request portal for a shared ebook and audiobook library. Readers search for a title, check whether it is already in Calibre or Audiobookshelf, and request missing books. Linked accounts give readers access to Calibre-Web and Audiobookshelf from the portal.
 
-<img src="src/frontend/public/logo.png" alt="Shelfmark" width="200">
+## How requests work
 
-Shelfmark is a unified web interface for searching and aggregating books and audiobook downloads from multiple sources - all in one place. Works out of the box with popular web sources, no configuration required. Add metadata providers, additional release sources, and download clients to create a single hub for building your digital library.
+- **Available titles** open in the linked library. Readers can report a problem with an existing item.
+- **Released titles** are approved automatically within the reader's weekly quota. Readers can join an existing request without starting another download.
+- **Pre-releases** wait for their release date. Readers can track them in the Pre-release tab.
+- **Needs action** shows admins which requests need attention when automatic fulfillment fails. Admins also review staged file replacements before they affect the library.
 
-**Fully standalone** - no external dependencies required. Works great alongside the following library tools, with support for automatic imports:
-- [Calibre](https://calibre-ebook.com/)
-- [Calibre-Web](https://github.com/janeczku/calibre-web)
-- [Calibre-Web-Automated](https://github.com/crocodilestick/Calibre-Web-Automated)
-- [Booklore](https://github.com/booklore-app/booklore)
-- [Audiobookshelf](https://github.com/advplyr/audiobookshelf)
+Shelfmark transfers completed downloads to folders. Point the ebook destination at the import folder watched by your library and the audiobook destination at the folder scanned by Audiobookshelf.
 
-## ✨ Features
+## Running this fork
 
-- **One-Stop Interface** - A clean, modern UI to search, browse, and download from multiple sources in one place
-- **Multiple sources** - Popular archive websites, Torrent, Usenet and IRC download support
-- **Audiobook support** - Full audiobook search and download with dedicated processing
-- **Real-Time Progress** - Unified download queue with live status updates across all sources
-- **Two Search Modes**:
-  - **Direct** - Search popular web sources
-  - **Universal** - Search metadata providers (Hardcover, Open Library) for richer book and audiobook discovery, with multi-source downloads
-- **Cloudflare Bypass** - Built-in bypasser for reliable access to protected sources
-- **Request System** - Users can request books that aren't immediately available, with admin approval workflow
+The [Compose file](docker-compose.yml) builds from this checkout. It describes one host with an external `saltbox` network, Traefik HTTPS routing, a loopback port on 8084 and host-specific mounts.
 
-## 🖼️ Screenshots
+1. Adapt the network, host rules, user and group IDs, and volume paths before starting. Keep `/config` persistent. The Calibre library mount is read-only. Calibre-Web account provisioning needs write access to its database directory at `/auth`.
+2. Check the [volume and path mapping guide](docs/configuration.md). If you use qBittorrent, Shelfmark must be able to read the completed files at the reported or mapped path.
+3. From the repository root, validate the edited file with `docker compose config --quiet`, then run `docker compose up -d --build`. Use HTTPS with the supplied secure-cookie setting.
+4. Keep the site private during setup. Configure built-in authentication and an admin account before inviting readers. With authentication disabled, anonymous visitors have admin access. When self-registration is enabled, new readers need an invite code.
 
-**Home screen**
-![Home screen](README_images/homescreen.png 'Home screen')
-
-**Search results**
-![Search results](README_images/search-results.png 'Search results')
-
-**Multi-source downloads**
-![Multi-source downloads](README_images/multi-source.png 'Multi-source downloads')
-
-**Download queue**
-![Download queue](README_images/downloads.png 'Download queue')
-
-**Request panel**
-![Request panel](README_images/request-panel.png 'Request panel')
-
-**Request form**
-![Request form](README_images/request-form.png 'Request form')
-
-**Admin request management**
-![Admin request view](README_images/request-admin.png 'Admin request view')
-
-## 📝 Request System
-
-**New Feature:** Building on inspiration from the original Shelfmark project and community feedback, we've added a comprehensive request system that allows users to request books that aren't immediately available.
-
-### How It Works
-
-**For Users:**
-- Browse or search for books and click the "Request" button on any title
-- Submit requests with optional notes about preferred format, edition, etc.
-- Track your requests in the "My Requests" sidebar panel
-- Receive notifications when requests are fulfilled or denied
-- Manage your own request list (delete completed requests)
-
-**For Admins:**
-- View all user requests in a centralized admin panel
-- Filter requests by status: Pending, Fulfilled, or Denied
-- Process requests with one-click fulfillment or denial
-- Add notes when processing requests
-- Independent request management - admin actions don't affect user request lists
-
-### Key Features
-
-- **Dual Request Lists** - Users and admins each have their own independent request views
-- **Status Tracking** - Requests move through pending → fulfilled/denied states
-- **Clear Completed** - Both users and admins can clear their completed requests
-- **User Isolation** - Each user's requests are private and independently managed
-- **Admin Oversight** - Admins can view and process all user requests while maintaining separate tracking
-
-This feature was inspired by the original [Shelfmark](https://github.com/calibrain/shelfmark) project's community-driven approach and implements a frequently requested workflow for managing book acquisition requests in shared library environments.
-
-## 🚀 Quick Start
-
-### Prerequisites
-
-- Docker & Docker Compose
-
-### Installation
-
-1. Download the [docker-compose file](compose/docker-compose.yml):
-   ```bash
-   curl -O https://raw.githubusercontent.com/calibrain/shelfmark/main/compose/docker-compose.yml
-   ```
-
-2. Start the service:
-   ```bash
-   docker compose up -d
-   ```
-
-3. Open `http://localhost:8084`
-
-That's it! Configure settings through the web interface as needed.
-
-### Volume Setup
-
-```yaml
-volumes:
-  - /your/config/path:/config # Config, database, and artwork cache directory
-  - /your/download/path:/books # Downloaded books
-  - /client/path:/client/path # Optional: For Torrent/Usenet downloads, match your client directory exactly. 
-```
-
-> **Tip**: Point the download volume to your CWA or Booklore ingest folder for automatic import.
-
-> **Note**: CIFS shares require `nobrl` mount option to avoid database lock errors.
-
-## ⚙️ Configuration
-
-### Search Modes
-
-**Direct** (default)
-- Works out of the box, no setup required
-- Searches a huge library of books directly
-- Returns downloadable releases immediately
-
-**Universal**
-- Cleaner search results via metadata providers (Hardcover is recommended)
-- Aggregates releases from multiple configured sources
-- Full Audiobook support
-- Requires manual setup (API keys, additional sources)
-
-### Environment Variables
-
-Environment variables work for initial setup and Docker deployments. They serve as defaults that can be overridden in the web interface.
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `FLASK_PORT` | Web interface port | `8084` |
-| `INGEST_DIR` | Book download directory | `/books` |
-| `TZ` | Container timezone | `UTC` |
-| `PUID` / `PGID` | Runtime user/group ID (also supports legacy `UID`/`GID`) | `1000` / `1000` |
-| `SEARCH_MODE` | `direct` or `universal` | `direct` |
-| `USING_TOR` | Enable Tor routing (requires `NET_ADMIN` capability) | `false` |
-
-See the full [Environment Variables Reference](docs/environment-variables.md) for all available options.
-
-Some of the additional options available in Settings:
-- **Fast Download Key** - Use your paid account to skip Cloudflare challenges entirely and use faster, direct downloads
-- **Prowlarr** - Configure indexers and download clients to download books and audiobooks
-- **IRC** - Add details for IRC book sources and download directly from the UI
-- **Library Link** - Add a link to your Calibre-Web or Booklore instance in the UI header
-- **File processing** - Customiseable download paths, file renaming and directory creation with template-based renaming
-- **Network Resilience** - Auto DNS rotation and mirror fallback when sources are unreachable. Custom proxy support (SOCK5 + HTTP/S), Tor routing.
-- **Format & Language** - Filter downloads by preferred formats, languages and sorting order
-- **Metadata Providers** - Configure API keys for Hardcover, Open Library, etc.
-
-## 🐳 Docker Variants
-
-### Standard
-```bash
-docker compose up -d
-```
-
-The full-featured image with built-in Cloudflare bypass.
-
-#### Enable Tor Routing
-Routes all traffic through Tor for enhanced privacy:
-```bash
-curl -O https://raw.githubusercontent.com/calibrain/shelfmark/main/compose/docker-compose.tor.yml
-docker compose -f docker-compose.tor.yml up -d
-```
-
-**Notes:**
-- Requires `NET_ADMIN` and `NET_RAW` capabilities
-- Timezone is auto-detected from Tor exit node
-- Custom DNS/proxy settings are ignored when Tor is active
-
-### Lite
-A smaller image without the built-in Cloudflare bypasser. Ideal for:
-
-- **External bypassers** - Already running FlareSolverr or ByParr for other services
-- **Fast downloads** - Using fast download sources
-- **Alternative sources only** - Exclusively using Prowlarr, IRC, or other sources
-- **Audiobooks** - Using Shelfmark exclusively for audiobooks
-
-```bash
-curl -O https://raw.githubusercontent.com/calibrain/shelfmark/main/compose/docker-compose.lite.yml
-docker compose -f docker-compose.lite.yml up -d
-```
-
-If you need Cloudflare bypass with the Lite image, configure an external resolver (FlareSolverr/ByParr) in Settings under the Cloudflare tab.
-
-## 🔐 Authentication
-
-Authentication is optional but recommended for shared or exposed instances. Four authentication methods are available in Settings:
-
-**1. Built-in Username/Password**
-
-Multi-user support with admin user management. The first user is always admin. Admins can create additional users, set per-user download destinations, and manage roles.
-
-**2. OpenID Connect (OIDC)**
-
-Integrate with any OIDC provider (Authentik, Keycloak, Pocket ID, etc.) for SSO. Supports auto-provisioning, group-based admin mapping, and per-user download settings. Configure your provider's discovery URL, client ID, and client secret in Settings.
-
-**3. Proxy (Forward) Authentication**
-
-Proxy auth trusts headers set by your reverse proxy (e.g. `X-Auth-User`). Ensure Shelfmark is not directly exposed, and configure your proxy to strip/overwrite these headers for all inbound requests.
-
-**4. Calibre-Web Database**
-
-If you're running Calibre-Web, you can reuse its user database by mounting it:
-
-```yaml
-volumes:
-  - /path/to/calibre-web/app.db:/auth/app.db:ro
-```
-
-### Multi-User Features (Built-in & OIDC)
-
-- Admin user management panel in Settings
-- Per-user download destination overrides
-- Per-user BookLore library/path overrides
-- Per-user email recipient overrides
-- Download queue scoped per user (admins see all)
-- `{User}` template variable for organizing downloads by user
+See the [environment reference](docs/environment-variables.md) for bootstrap and registry settings, [library account controls](docs/configuration.md#admin-library-account-controls) for linking users, and [custom scripts](docs/custom-scripts.md) for post-transfer hooks.
 
 ## Health Monitoring
 
@@ -273,43 +72,13 @@ Shelfmark Requests uses semantic versions in `major.minor.patch` form. The root
 `RELEASE_VERSION` can override the displayed release version in packaged builds,
 but only when it contains a valid numeric semantic version.
 
-### Architecture
+## Architecture
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      Web Interface                          │
-│                 (React + TypeScript + Vite)                 │
-├─────────────────────────────────────────────────────────────┤
-│                      Flask Backend                          │
-│                   (REST API + WebSocket)                    │
-├─────────────────────────────────────────────────────────────┤
-│                    Authentication                           │
-│        (Built-in / OIDC / Proxy / CWA / None)              │
-├───────────────────┬─────────────────────┬───────────────────┤
-│ Metadata Providers│   Download Queue    │  Cloudflare       │
-│                   │   & Orchestrator    │  Bypass           │
-├───────────────────┼─────────────────────┼───────────────────┤
-│ • Hardcover       │ • Task scheduling   │ • Internal        │
-│ • Open Library    │ • Progress tracking │ • External        │
-│                   │ • Per-user scoping  │   (FlareSolverr)  │
-├───────────────────┴─────────────────────┴───────────────────┤
-│                     Release Sources                         │
-├─────────────────────────────────────────────────────────────┤
-│ • Direct Download (Web Sources → Mirrors → Fallbacks)       │
-├─────────────────────────────────────────────────────────────┤
-│                     Network Layer                           │
-├─────────────────────────────────────────────────────────────┤
-│ • Auto DNS rotation  • Mirror failover  • Resume support    │
-└─────────────────────────────────────────────────────────────┘
-```
-
-The backend uses a plugin architecture. Metadata providers and release sources register via decorators and are automatically discovered.
+The React frontend talks to the Flask backend over HTTP and Socket.IO. Metadata providers and release sources register via decorators. The download queue coordinates direct downloads and qBittorrent transfers, then sends files through folder processing.
 
 ## Contributing
 
 Contributions are welcome! Please file issues or submit pull requests on GitHub.
-
-> **Note**: Additional release sources and download clients are under active development. Want to add support for your favorite source? Check out the plugin architecture above and submit a PR!
 
 ## License
 
@@ -330,4 +99,4 @@ Downloads are written atomically (via intermediate `.crdownload` files) to preve
 
 ## Support
 
-For issues or questions, please [file an issue](https://github.com/calibrain/shelfmark/issues) on GitHub.
+For issues or questions, please [file an issue](https://github.com/After-Shock/shelfmark-requests/issues) on GitHub.

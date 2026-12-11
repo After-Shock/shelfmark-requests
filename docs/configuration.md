@@ -1,22 +1,6 @@
 # Directory and Volume Setup
 
-This guide explains how to configure directories and Docker volumes for Shelfmark. It focuses on the difference between the destination folder and your download client paths, and how to make those paths line up inside containers.
-
-## Conceptual Overview
-
-```
-DIRECT DOWNLOADS
-
-Shelfmark downloads directly -> destination
-
-TORRENT / USENET
-
-Prowlarr -> Download client saves to <client path>
-         -> Shelfmark reads from <client path>
-         -> Shelfmark processes to destination
-```
-
-Key point: For torrent and usenet downloads, Shelfmark must see the same file path that your download client reports. The container path must match in both containers.
+Shelfmark writes completed files to a destination folder. Point your library's importer at that folder. For torrents, also mount the download directory so Shelfmark can read the files that qBittorrent saves.
 
 ## Direct Download Setup
 
@@ -29,12 +13,11 @@ Required volumes:
 | `/config` | Settings, database, cover cache | Configurable via `CONFIG_DIR` |
 | `/books` | Destination folder for completed files | Configurable via `INGEST_DIR` and Settings -> Downloads -> Destination |
 
-Example `docker-compose`:
+Add these mounts to the Shelfmark service in your [Compose file](../docker-compose.yml).
 
 ```yaml
 services:
   shelfmark:
-    image: ghcr.io/calibrain/shelfmark:latest
     volumes:
       - /path/to/config:/config
       - /path/to/books:/books
@@ -42,12 +25,11 @@ services:
 
 Notes:
 - Point `/books` to your library ingest folder (Calibre-Web, Booklore, Audiobookshelf, etc) for automatic import.
-- If you set Books Output Mode to Booklore (API), books are uploaded via API instead of written to `/books`. Audiobooks still use a destination folder.
 - Ensure `PUID`/`PGID` (or legacy `UID`/`GID`) match the owner of the host directories to avoid permission errors.
 
-## Torrent / Usenet Setup
+## Torrent Setup
 
-For torrents and usenet, your download client reports a path (for example `/data/torrents/books/MyBook.epub`). Shelfmark must be able to read that exact path inside its own container.
+When a download goes through an external client such as qBittorrent, the client reports a path (for example `/data/torrents/books/MyBook.epub`). Use the same path in both containers or configure a remote path mapping.
 
 Required volumes:
 
@@ -55,7 +37,7 @@ Required volumes:
 | --- | --- | --- |
 | `/config` | Settings, database, cover cache | Configurable via `CONFIG_DIR` |
 | `/books` | Destination folder for processed files | Configurable via `INGEST_DIR` |
-| `<client path>` | Download client path | Must match the download client container path exactly |
+| `<client path>` | Download client path | Mount the same files at the reported or mapped path |
 
 Side-by-side example with qBittorrent:
 
@@ -65,21 +47,16 @@ services:
     volumes:
       - /path/to/config:/config
       - /path/to/books:/books
-      - /path/to/downloads:/data/torrents  # Must match client
+      - /path/to/downloads:/data/torrents
 
   qbittorrent:
     volumes:
       - /path/to/downloads:/data/torrents  # Same container path
 ```
 
-Host paths can be anything. The container path (for example `/data/torrents`) must be identical in both containers.
-
 ### Remote Path Mappings
 
-If paths cannot match (different machines or a fixed setup), use Remote Path Mappings.
-
-Where to configure:
-- Settings -> Advanced -> Remote Path Mappings
+If the paths differ, open **Settings → Advanced → Remote Path Mappings** and select qBittorrent. The mapping translates paths to files already accessible to Shelfmark.
 
 Example:
 - Client reports `/data/torrents/books/...`
@@ -88,11 +65,9 @@ Example:
 
 ## File Processing Options
 
-### Transfer Method (Torrent / Usenet Only)
+### Transfer Method (Download Client Only)
 
-Available methods:
-- Copy (default). Works everywhere.
-- Hardlink. Preserves seeding without duplicating files.
+By default Shelfmark copies ebook torrents and tries to hardlink audiobook torrents. Both methods preserve the original for seeding. Hardlinks share file contents with the original.
 
 Hardlink requirements and behavior:
 - Source and destination must be on the same filesystem.
@@ -119,11 +94,8 @@ Configure templates in Settings -> Downloads. Template syntax details are docume
 
 ## Related Documentation
 
-- Environment Variables Reference: `docs/environment-variables.md`
-- Custom Scripts: `docs/custom-scripts.md`
-- Installation: `docs/installation.md`
-- Troubleshooting: `docs/troubleshooting.md`
-
+- [Environment variables](environment-variables.md)
+- [Custom scripts](custom-scripts.md)
 
 ## Admin library account controls
 
