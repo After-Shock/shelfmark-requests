@@ -201,6 +201,7 @@ export interface SettingsResponse {
 }
 
 export interface ActionResult {
+  mirrorStatus?: Array<{ group: string; host: string; status: string; local?: string }>;
   success: boolean;
   message: string;
 }

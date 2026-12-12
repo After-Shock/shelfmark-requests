@@ -113,7 +113,7 @@ class LibgenSource(ReleaseSource):
         max_results = _coerce_positive_int(
             config.get("LIBGEN_SEARCH_MAX_RESULTS", _DEFAULT_MAX_RESULTS), _DEFAULT_MAX_RESULTS
         )
-        mirror_list = mirrors.get_libgen_mirrors()
+        mirror_list = mirrors.ordered_libgen_mirrors()
 
         # One search_libgen call per candidate; it already retries every mirror internally.
         # Worst case (all mirrors dead) stays within the shared search deadline.
@@ -167,7 +167,7 @@ class LibgenSource(ReleaseSource):
     ) -> BrowseRecord | None:
         """Resolve a libgen record by (possibly prefixed) md5, or None if not found."""
         md5 = record_id.split(":", 1)[-1].lower()
-        return scraper.fetch_record_by_md5(md5, mirrors.get_libgen_mirrors())
+        return scraper.fetch_record_by_md5(md5, mirrors.ordered_libgen_mirrors())
 
     def get_column_config(self) -> ReleaseColumnConfig:
         """Language, format and size badges -- same layout as Direct Download."""

@@ -223,3 +223,16 @@ it('opens a linked request on its current tab and highlights it', () => {
   expect(render('fulfilled', true, {}, 1)).toContain('aria-current="true"');
   expect(render('failed', true, {}, 2)).not.toContain('aria-current="true"');
 });
+
+it('offers encoded manual catalog searches only on failed admin ebooks without a pack', () => {
+  tab.value = 'all';
+  const book = { title: 'A & B/#?' };
+  const html = render('failed', true, book);
+  expect(html).toContain('https://library.memoryoftheworld.org/#/search/titles/A%20%26%20B%2F%23%3F');
+  expect(html).toContain('https://randombook.org/search?query=A%20%26%20B%2F%23%3F');
+  expect(html).toContain('https://www.gutenberg.org/ebooks/search/?query=A%20%26%20B%2F%23%3F');
+  expect(html).toContain('noreferrer');
+  expect(render('failed', false, book)).not.toContain('Randombook');
+  expect(render('failed', true, { content_type: 'audiobook' })).not.toContain('Randombook');
+  expect(render('approved', true)).not.toContain('Randombook');
+});

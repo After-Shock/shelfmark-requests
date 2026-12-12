@@ -1518,6 +1518,7 @@ Timeout for external bypasser requests in milliseconds.
 
 | Variable | Description | Type | Default |
 |----------|-------------|------|---------|
+| `OPEN_SLUM_ORDER` | Rank LibGen mirrors before use and Anna’s Archive mirrors in Auto mode on startup or settings changes. Keep all fallbacks and pinned URLs. | boolean | `false` |
 | `AA_BASE_URL` | Select 'Auto' to try mirrors from your list on startup and fall back on failures. Choosing a specific mirror locks Shelfmark to that mirror (no fallback). | string (choice) | `auto` |
 | `AA_MIRROR_URLS` | Editable list of AA mirrors. Used to populate the Primary Mirror dropdown and the order used when Auto is selected. Type a URL and press Enter to add. Order matters for auto-rotation | string | `https://annas-archive.gl,https://annas-archive.pk,https://annas-archive.gd` |
 | `AA_ADDITIONAL_URLS` | Deprecated. Use Mirrors instead. This is kept for backwards compatibility with existing installs and environment variables. | string | _none_ |
@@ -1529,6 +1530,15 @@ Timeout for external bypasser requests in milliseconds.
 
 <details>
 <summary>Detailed descriptions</summary>
+
+#### `OPEN_SLUM_ORDER`
+
+**Prefer healthy mirrors**
+
+Rank LibGen mirrors before use and Anna’s Archive mirrors in Auto mode on startup or settings changes. Keep all fallbacks and pinned URLs.
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `AA_BASE_URL`
 

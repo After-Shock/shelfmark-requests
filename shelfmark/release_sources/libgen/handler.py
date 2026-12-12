@@ -64,7 +64,7 @@ class LibgenHandler(DownloadHandler):
                 book_name = build_filename(task.title, task.author, task.year, task.format)
             book_path = resolve_staged_path(TMP_DIR, book_name)
 
-            for base in mirrors.get_libgen_mirrors():
+            for base in mirrors.ordered_libgen_mirrors():
                 if cancel_flag.is_set():
                     status_callback("cancelled", "Cancelled")
                     return None

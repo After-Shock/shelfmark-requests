@@ -1239,9 +1239,23 @@ register_on_save("mirrors", _on_save_mirrors)
 @register_settings("mirrors", "Mirrors", icon="globe", order=23, group="direct_download")
 def mirror_settings():
     """Configure download source mirrors."""
+    from shelfmark.core import open_slum
     from shelfmark.core.mirrors import DEFAULT_AA_MIRRORS, DEFAULT_ZLIB_MIRRORS, DEFAULT_WELIB_MIRRORS
 
     return [
+        ActionButton(
+            key="check_mirror_status",
+            label="Check OpenSLUM",
+            description="View public status for saved mirrors. Reports are cached for 10 minutes.",
+            callback=open_slum.report,
+            style="default",
+        ),
+        CheckboxField(
+            key="OPEN_SLUM_ORDER",
+            label="Prefer healthy mirrors",
+            description="Rank LibGen mirrors before use and Anna’s Archive mirrors in Auto mode on startup or settings changes. Keep all fallbacks and pinned URLs.",
+            default=False,
+        ),
         # === PRIMARY SOURCE ===
         HeadingField(
             key="aa_mirrors_heading",

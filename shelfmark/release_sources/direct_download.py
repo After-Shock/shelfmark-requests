@@ -83,7 +83,7 @@ def _get_md5_url_template(source_id: str) -> Optional[str]:
 def _get_libgen_domains() -> List[str]:
     """Get LibGen domains from centralized config."""
     from shelfmark.core import mirrors
-    return mirrors.get_libgen_mirrors()
+    return mirrors.ordered_libgen_mirrors()
 
 _LIBGEN_GET_PATTERNS = [
     re.compile(r'<a\s+href=["\']([^"\']*get\.php\?md5=[^"\']+&key=[^"\']+)["\'][^>]*>\s*<h2[^>]*>GET</h2>\s*</a>', re.IGNORECASE),

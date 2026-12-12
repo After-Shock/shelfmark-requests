@@ -116,6 +116,12 @@ def get_libgen_mirrors() -> List[str]:
     return mirrors
 
 
+def ordered_libgen_mirrors() -> List[str]:
+    """Consult the monitor only for actual source work, never during destination validation."""
+    from shelfmark.core.open_slum import order
+    return order(get_libgen_mirrors(), enabled=_get_config().get("OPEN_SLUM_ORDER") is True)
+
+
 def has_libgen_mirror_configuration() -> bool:
     """Return True when at least one LibGen mirror URL is configured."""
     return bool(get_libgen_mirrors())

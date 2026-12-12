@@ -1109,10 +1109,19 @@ def _initialize_aa_state() -> None:
         _aa_urls = [configured_url] + _aa_urls
 
     if configured_url == "auto":
-        if state.get('aa_base_url') and state['aa_base_url'] in _aa_urls:
-            _current_aa_url_index = _aa_urls.index(state['aa_base_url'])
-            _aa_base_url = state['aa_base_url']
+        saved = state.get("aa_base_url")
+        if app_config.get("OPEN_SLUM_ORDER") is True:
+            from shelfmark.core.open_slum import order
+            # Prefer the last working host when statuses tie.
+            _aa_urls = order(sorted(_aa_urls, key=lambda url: url != saved), enabled=True)
+            if saved != _aa_urls[0]:
+                saved = None
+        if saved and saved in _aa_urls:
+            _current_aa_url_index = _aa_urls.index(saved)
+            _aa_base_url = saved
         else:
+            _aa_base_url = _aa_urls[0]
+            _current_aa_url_index = 0
             logger.debug(f"AA_BASE_URL: auto, checking available urls {_aa_urls}")
             for i, url in enumerate(_aa_urls):
                 try:
@@ -1124,9 +1133,6 @@ def _initialize_aa_state() -> None:
                         break
                 except Exception:
                     pass
-            if not _aa_base_url or _aa_base_url == "auto":
-                _aa_base_url = _aa_urls[0]
-                _current_aa_url_index = 0
     elif configured_url not in _aa_urls:
         logger.info(f"AA_BASE_URL set to custom value {configured_url}; skipping auto-switch")
         _aa_base_url = configured_url

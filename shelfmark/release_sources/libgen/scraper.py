@@ -17,6 +17,7 @@ from bs4 import BeautifulSoup, Tag
 
 from shelfmark.release_sources.audiobookbay.source import LANGUAGE_MAP
 from shelfmark.core.logger import setup_logger
+from shelfmark.core.open_slum import record_catalog
 from shelfmark.download import http as downloader
 from shelfmark.download import network
 from shelfmark.release_sources import BrowseRecord, IncompleteResults
@@ -127,9 +128,8 @@ def search_libgen(
     for base in mirrors:
         url = f"{base.rstrip('/')}/index.php?req={quote(query)}&res={max_results}"
         html = fetch_page(url, timeout)
-        if html is None:
-            continue
-        records = _parse_results(html, base)
+        records = _parse_results(html, base) if html is not None else None
+        record_catalog(base, verified=records is not None)
         if records is not None:
             return records
     return IncompleteResults()

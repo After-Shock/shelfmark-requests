@@ -507,6 +507,18 @@ export const RequestsSidebar = ({
               </p>
             )}
 
+            {isAdmin && req.status === 'failed' && !hasOffer && req.content_type === 'ebook' && (
+              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                <span>Search title manually</span>
+                <a href={`https://library.memoryoftheworld.org/#/search/titles/${encodeURIComponent(req.title)}`}
+                  className="underline" target="_blank" rel="noopener noreferrer">Memory of the World ↗</a>
+                <a href={`https://randombook.org/search?query=${encodeURIComponent(req.title)}`}
+                  className="underline" target="_blank" rel="noopener noreferrer">Randombook ↗</a>
+                <a href={`https://www.gutenberg.org/ebooks/search/?query=${encodeURIComponent(req.title)}`}
+                  className="underline" target="_blank" rel="noopener noreferrer">Project Gutenberg ↗</a>
+              </div>
+            )}
+
             {/* Alternate version preference */}
             {!!req.prefer_alternate_version && (
               <p className="text-xs mt-1 italic" style={{ color: 'var(--accent)' }}>

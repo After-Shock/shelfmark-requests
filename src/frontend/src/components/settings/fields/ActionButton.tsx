@@ -76,7 +76,28 @@ export const ActionButton = ({ field, onAction, disabled }: ActionButtonProps) =
         )}
       </div>
 
-      {result && (
+      {result?.mirrorStatus ? (
+        <section aria-live="polite" className="rounded-lg border border-[var(--border-muted)] p-3 text-sm">
+          <a href="https://open-slum.org/" target="_blank" rel="noopener noreferrer" className="underline">
+            {result.message} ↗
+          </a>
+          <p className="my-2 text-xs opacity-80">
+            Up means the expected page loaded from the monitor. Protected means a browser challenge prevented verification.
+            Unlisted mirrors have no reported status. Local checks reflect LibGen searches in the last 10 minutes.
+          </p>
+          {result.mirrorStatus.map(({ group, host, status, local }, i, rows) => (
+            <div key={group + host}>
+              {group !== rows[i - 1]?.group && <h4 className="mt-3 font-semibold">{group}</h4>}
+              <div className="flex items-center justify-between gap-2 py-0.5">
+                <span className="break-all">{host}
+                  {local && <span className="block text-xs opacity-80">Local · {local}</span>}
+                </span>
+                <span className="text-xs font-medium">{status}</span>
+              </div>
+            </div>
+          ))}
+        </section>
+      ) : result && (
         <div
           className={`text-sm px-3 py-2 rounded-lg ${
             result.success

@@ -24,6 +24,14 @@ The [Compose file](docker-compose.yml) builds from this checkout. It describes o
 
 See the [environment reference](docs/environment-variables.md) for bootstrap and registry settings, [library account controls](docs/configuration.md#admin-library-account-controls) for linking users, and [custom scripts](docs/custom-scripts.md) for post-transfer hooks.
 
+## Mirror status and manual searches
+
+Go to **Settings → Direct Download → Mirrors → Check OpenSLUM** to see a timestamped report for saved mirrors and manual catalogs. [OpenSLUM](https://open-slum.org/) checks public pages from its own network. **Protected** means a challenge prevented verification. Even **Up** cannot confirm that a catalog search, login or download will work.
+
+**Prefer healthy mirrors** is off by default. When enabled, Shelfmark ranks existing LibGen mirrors before use and Anna’s Archive mirrors in Auto mode at startup or when mirror settings change. For LibGen, the last ten minutes of actual catalog checks take priority. Shelfmark stores only the hostname and whether the search returned a results table. Among otherwise equal mirrors, verified pages come first. Protected and unlisted hosts retain their relative order, followed by degraded and down hosts. Pinned URLs, account login destinations and the trusted host list stay unchanged. Shelfmark requests only the public dashboard, caches it for ten minutes and ignores reports more than an hour old. If no recent report is available, regular mirror selection continues.
+
+For failed ebooks in **Requests → Active**, admins can search Memory of the World, Randombook or Project Gutenberg. Clicking a link sends only the title as the search term to the selected catalog. These searches do not change the request or start downloads.
+
 ## Torrent cleanup
 
 Shelfmark only removes torrents from qBittorrent when it can confirm the `shelfmark` tag and public status. Missing or conflicting privacy flags leave the torrent and files in place for manual review.
