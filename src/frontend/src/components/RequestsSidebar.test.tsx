@@ -13,9 +13,9 @@ vi.mock('react', async (importOriginal) => {
 });
 
 const noop = async () => {};
-function render(status: RequestStatus, isAdmin: boolean, extra: Partial<BookRequest> = {}) {
+function render(status: RequestStatus, isAdmin: boolean, extra: Partial<BookRequest> = {}, linkedRequestId?: number) {
   return renderToStaticMarkup(<RequestsSidebar
-    isOpen onClose={() => {}} isAdmin={isAdmin} onReportProblem={() => {}}
+    isOpen linkedRequestId={linkedRequestId} onClose={() => {}} isAdmin={isAdmin} onReportProblem={() => {}}
     requests={[{ id: 1, title: 'Future book', status, content_type: 'ebook',
       created_at: '2026-11-01', updated_at: '2026-11-01', ...extra } as BookRequest]}
     onApprove={noop} onDeny={noop} onRetry={noop} onActivatePrerelease={noop}
@@ -220,4 +220,12 @@ describe('reports', () => {
     expect(renderReports(true, [], [recent])).toContain('>Undo<');
     expect(renderReports(true, [], [{ ...recent, updated_at: '2020-01-01 00:00:00' }])).not.toContain('>Undo<');
   });
+});
+
+it('opens a linked request on its current tab and highlights it', () => {
+  tab.value = 'default';
+  expect(render('failed', true, {}, 1)).toContain('aria-current="true"');
+  expect(render('failed', true, { series_pack_offer: 'Pack' }, 1)).toContain('aria-current="true"');
+  expect(render('fulfilled', true, {}, 1)).toContain('aria-current="true"');
+  expect(render('failed', true, {}, 2)).not.toContain('aria-current="true"');
 });

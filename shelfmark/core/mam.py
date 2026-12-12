@@ -204,7 +204,7 @@ class Tracker:
             self.lock.release()
 
     def prepare_review(self, owner: Account, req: dict, note: str) -> None:
-        """Only called on a confirmed primary miss. No tracker data goes into the shared request."""
+        """Called when primary sources produced no match. No tracker data goes into the shared request."""
         title = req.get("title") or ""
         category = _CATEGORY.get(req.get("content_type"))
         if not title.strip() or not category:

@@ -30,14 +30,20 @@ def _get_credentials() -> tuple[Optional[str], Optional[str]]:
         return None, None
 
 
-def _post_message(user_key: str, api_token: str, heading: str, message: str) -> None:
-    payload = urllib.parse.urlencode({
+def _post_message(user_key: str, api_token: str, heading: str, message: str, request_id: int | None = None) -> None:
+    fields = {
         "token": api_token,
         "user": user_key,
         "title": heading,
         "message": message,
         "priority": "0",
-    }).encode()
+    }
+    if request_id:
+        from shelfmark.core.config import config
+        base = str(config.get("PUBLIC_URL", "") or "").strip().rstrip("/")
+        if base.startswith(("https://", "http://")):
+            fields.update(url=f"{base}/?request={request_id}", url_title=f"Open request #{request_id}")
+    payload = urllib.parse.urlencode(fields).encode()
     req = urllib.request.Request(_PUSHOVER_API_URL, data=payload, method="POST")
     with urllib.request.urlopen(req, timeout=10) as resp:
         resp.read()
@@ -50,6 +56,7 @@ def send_new_request_pushover(
     content_type: str = "ebook",
     heading: str = "New Request",
     note: Optional[str] = None,
+    request_id: int | None = None,
 ) -> bool:
     """Send a Pushover notification to the admin about a request (new by default).
 
@@ -72,7 +79,7 @@ def send_new_request_pushover(
             lines.append(f"Requested by {requester}")
         if note:
             lines.append(note)
-        _post_message(user_key, api_token, heading, "\n".join(lines))
+        _post_message(user_key, api_token, heading, "\n".join(lines), request_id)
 
         logger.info(f"Pushover notification sent ({heading}): {title!r}")
         return True

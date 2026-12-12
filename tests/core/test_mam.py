@@ -88,7 +88,7 @@ def test_only_cached_usable_offer_notifies_admin_without_tracker_info(api, monke
     owner = mam.account()
     mam.tracker.prepare_review(owner, BOOK, BOOK["admin_note"])
     request_routes._set_request_status(db, None, BOOK["id"], "failed")
-    send.assert_called_once_with(BOOK, None, "Request Needs Manual Action")
+    send.assert_called_once_with(BOOK, None, "Approval Required")
     mam.tracker.reviews.invalidate(str(BOOK["id"]))
     request_routes._set_request_status(db, None, BOOK["id"], "failed")
     send.assert_called_once()
@@ -202,7 +202,7 @@ def test_invalid_torrent_stops_further_calls(app, api):
 
 
 @pytest.mark.parametrize("outcome", ["empty", "match", "error", "partial", "disabled", "denied"])
-def test_automatic_fallback_only_after_clean_miss(api, monkeypatch, outcome):
+def test_automatic_fallback_after_any_unsuccessful_primary_search(api, monkeypatch, outcome):
     from shelfmark import metadata_providers, release_sources
     from shelfmark.core import search_plan
     from dataclasses import make_dataclass
@@ -239,14 +239,14 @@ def test_automatic_fallback_only_after_clean_miss(api, monkeypatch, outcome):
     monkeypatch.setattr(request_routes, "_set_request_status", update)
     request_routes._auto_download_request(db, users, 8, req)
     assert queue.call_count == int(outcome == "match")
-    assert api.call_count == int(outcome == "empty")
+    assert api.call_count == int(outcome in ("empty", "error", "partial"))
     if outcome == "empty":
         assert api.call_args.args[0] == "POST"
         assert "mam" not in str(update.call_args.kwargs).lower()
         assert "mam_review" not in req
 
 
-def test_partial_results_are_not_a_confirmed_miss(monkeypatch):
+def test_partial_results_trigger_fallback_with_incomplete_flag(monkeypatch):
     from shelfmark import release_sources
     from shelfmark.core import search_plan
     source = Mock()
@@ -257,7 +257,8 @@ def test_partial_results_are_not_a_confirmed_miss(monkeypatch):
     source.search.return_value = release_sources.IncompleteResults()
     on_miss = Mock()
     request_routes.find_release_candidates(SimpleNamespace(title="North"), "audiobook", set(), "test", on_miss=on_miss)
-    on_miss.assert_not_called()
+    on_miss.assert_called_once()
+    assert on_miss.call_args.args[1] is True
 
 
 def test_adapters_distinguish_outages_from_empty_searches(monkeypatch):
@@ -356,3 +357,36 @@ def test_terminal_setup_checks_admin_and_never_echoes_cookie(api, monkeypatch, c
     with pytest.raises(SystemExit):
         configure_mam.main()
     assert mam.account().token == "fake-private-cookie-value"
+
+
+@pytest.mark.parametrize("incomplete,review,heading", [
+    (True, None, "Search Incomplete"),
+    (True, {"hits": []}, "Search Incomplete"),
+    (False, {"hits": []}, "No Sources Found"),
+    (True, {"hits": [], "error": "private-session"}, "Secondary Search Failed"),
+    (True, {"hits": [ROW]}, "Approval Required"),
+])
+def test_one_linked_search_alert(api, monkeypatch, incomplete, review, heading):
+    import urllib.parse
+    from shelfmark.core import config, pushover_notifications as push
+
+    db, users = Mock(), Mock()
+    db.get_request.return_value = db.update_request_status.return_value = dict(BOOK, user_id=2)
+    users.get_user.return_value = {"username": "reader"}
+    monkeypatch.setattr(request_routes, "_broadcast_request_update", Mock())
+    monkeypatch.setattr(request_routes, "_send_group_status_notifications", Mock())
+    monkeypatch.setattr(mam.tracker, "review_for", Mock(return_value=review))
+    monkeypatch.setattr(push, "_is_enabled", lambda: True)
+    monkeypatch.setattr(push, "_get_credentials", lambda: ("user", "token"))
+    monkeypatch.setattr(config, "config", {"PUBLIC_URL": "https://books.example/portal/"})
+    send = MagicMock()
+    monkeypatch.setattr(push.urllib.request, "urlopen", send)
+    request_routes._set_request_status(db, users, 8, "failed", admin_note="No release",
+                                       search_failed=True, search_incomplete=incomplete)
+    send.assert_called_once()
+    payload = urllib.parse.parse_qs(send.call_args.args[0].data.decode())
+    assert payload["title"] == [heading]
+    assert payload["url"] == ["https://books.example/portal/?request=8"]
+    assert all(x in payload["message"][0] for x in ("North", "Jane Reader", "reader"))
+    assert "private-session" not in str(payload) and "PRIVATE-HASH" not in str(payload)
+    assert "search_incomplete" not in db.update_request_status.call_args.kwargs

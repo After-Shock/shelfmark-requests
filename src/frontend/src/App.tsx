@@ -256,7 +256,13 @@ function App() {
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [downloadsSidebarOpen, setDownloadsSidebarOpen] = useState(false);
-  const [requestsSidebarOpen, setRequestsSidebarOpen] = useState(false);
+  // Keep the destination through the login redirect. Request data still comes
+  // exclusively from the authenticated, server-filtered request list.
+  const [linkedRequestId, setLinkedRequestId] = useState(() => {
+    const id = new URLSearchParams(window.location.search).get('request');
+    return id && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : undefined;
+  });
+  const [requestsSidebarOpen, setRequestsSidebarOpen] = useState(() => linkedRequestId !== undefined);
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const { reports, adminReports, refreshReports, handleReportAction } = useReports({
     enabled: requestsEnabled, isAdmin, isOpen: requestsSidebarOpen, onChanged: refreshRequests,
@@ -859,7 +865,11 @@ function App() {
       {requestsEnabled && (
         <RequestsSidebar
           isOpen={requestsSidebarOpen}
-          onClose={() => setRequestsSidebarOpen(false)}
+          linkedRequestId={linkedRequestId}
+          onClose={() => {
+            setRequestsSidebarOpen(false);
+            setLinkedRequestId(undefined);
+          }}
           requests={bookRequests}
           isAdmin={isAdmin}
           onApprove={handleApproveWithToast}

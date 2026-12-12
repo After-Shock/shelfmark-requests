@@ -10,6 +10,7 @@ import { BookThumbnail } from './shared/BookThumbnail';
 
 interface RequestsSidebarProps {
   isOpen: boolean;
+  linkedRequestId?: number;
   onClose: () => void;
   requests: BookRequest[];
   isAdmin: boolean;
@@ -111,6 +112,7 @@ const normalizeTimestamp = (dateString: string): string =>
 
 export const RequestsSidebar = ({
   isOpen,
+  linkedRequestId,
   onClose,
   requests,
   isAdmin,
@@ -134,7 +136,15 @@ export const RequestsSidebar = ({
 }: RequestsSidebarProps) => {
   // 'default' until the viewer picks a tab, so the default follows isAdmin once it loads.
   const [chosenFilter, setFilter] = useState<FilterTab | 'default'>('default');
-  const filter: FilterTab = chosenFilter === 'default' ? (isAdmin ? 'needs_action' : 'all') : chosenFilter;
+  const linked = linkedRequestId ? requests.find(req => req.id === linkedRequestId) : undefined;
+  const defaultTab = (): FilterTab => {
+    if (!linked) return isAdmin ? 'needs_action' : 'all';
+    if (HISTORY_STATUSES.includes(linked.status)) return 'history';
+    if (linked.status === 'prerelease_requested') return 'prerelease';
+    if (linked.status === 'pending') return 'pending';
+    return isAdmin && hasReleaseOffer(linked) ? 'needs_action' : 'all';
+  };
+  const filter = chosenFilter === 'default' ? defaultTab() : chosenFilter;
   const hasPending = requests.some((r) => r.status === 'pending');
   const tabs: FilterTab[] = [
     ...(isAdmin ? ['needs_action' as const] : []),
@@ -182,6 +192,7 @@ export const RequestsSidebar = ({
     if (filter === 'history') return HISTORY_STATUSES.includes(req.status);
     return ACTIVE_STATUSES.includes(req.status) || (req.status === 'failed' && (!isAdmin || !hasReleaseOffer(req)));
   }).sort((a, b) => {
+    if (a.id === linkedRequestId || b.id === linkedRequestId) return Number(b.id === linkedRequestId) - Number(a.id === linkedRequestId);
     if (filter !== 'history') return 0;
     const aTime = new Date(normalizeTimestamp(a.completed_at || a.updated_at)).getTime();
     const bTime = new Date(normalizeTimestamp(b.completed_at || b.updated_at)).getTime();
@@ -427,7 +438,8 @@ export const RequestsSidebar = ({
     return (
       <div
         key={req.id}
-        className="relative rounded-lg border hover:shadow-md transition-shadow overflow-hidden"
+        aria-current={req.id === linkedRequestId ? 'true' : undefined}
+        className="relative rounded-lg border hover:shadow-md transition-shadow overflow-hidden aria-[current=true]:ring-2 aria-[current=true]:ring-inset aria-[current=true]:ring-blue-500"
         style={{ borderColor: 'var(--border-muted)', background: 'var(--bg-soft)' }}
       >
         {/* Delete button - top right (only show if allowed) */}

@@ -287,6 +287,7 @@ def _send_pushover(req: dict, user_db: UserDB, heading: str, note: str | None = 
             requester=requester,
             content_type=req.get("content_type", "ebook"),
             heading=heading,
+            request_id=req.get("id"),
             note=note,
         )
     except Exception as e:
@@ -306,7 +307,7 @@ def _notify_admin(
         common = dict(title=req.get("title", "Unknown"), author=req.get("author"), requester=requester,
                       content_type=req.get("content_type", "ebook"), note=note)
         if pushover:
-            send_new_request_pushover(heading=heading, **common)
+            send_new_request_pushover(heading=heading, request_id=req.get("id"), **common)
         send_discord_new_request(cover_url=req.get("cover_url"), event=event, **common)
     except Exception as e:
         logger.warning(f"Admin '{event}' notification failed for request #{req.get('id')}: {e}")
@@ -1002,6 +1003,7 @@ def _set_request_status(
     *,
     notify_discord: bool = True,
     search_failed: bool = False,
+    search_incomplete: bool = False,
     **kwargs,
 ) -> None:
     """Status change from background work: only if the request still exists and
@@ -1023,9 +1025,13 @@ def _set_request_status(
             owner = mam.account()
             review = mam.tracker.review_for(owner, updated) if owner else None
             if review and review["hits"]:
-                _send_pushover(updated, user_db, "Request Needs Manual Action")
+                _send_pushover(updated, user_db, "Approval Required")
+            elif search_failed and review and review.get("error"):
+                _send_pushover(updated, user_db, "Secondary Search Failed",
+                               "Open the request to review the search error before retrying.")
             elif search_failed:
-                _send_pushover(updated, user_db, "Request Search Failed", kwargs.get("admin_note"))
+                heading = "Search Incomplete" if search_incomplete else "No Sources Found"
+                _send_pushover(updated, user_db, heading, kwargs.get("admin_note"))
 
 
 def _queue_next_release(request_db: RequestDB, request_id: int) -> bool:
@@ -1318,12 +1324,12 @@ def find_release_candidates(
     excluded_ids: set[str],
     log_ref: str,
     allow_series_pack: bool | None = None,
-    on_miss: Callable[[str], None] | None = None,
+    on_miss: Callable[[str, bool], None] | None = None,
 ) -> tuple[list[dict], str | None]:
     """Search every enabled source for `book`: the best few releases as queueable dicts,
     or ([], note) when nothing matched. `excluded_ids` are source_ids never to return.
 
-    on_miss receives the failure note only after a complete search with no matching releases.
+    on_miss receives the public note and whether any source failed or returned partial results.
     allow_series_pack: None never falls back to series packs; True takes a pack of the
     book's series when no release of the book itself exists; False returns only the first
     eligible pack (series_pack=True) so the caller can offer it.
@@ -1376,7 +1382,10 @@ def find_release_candidates(
     if not all_releases and allow_series_pack is not None and content_type == "audiobook" and book.series_name:
         author = book.authors[0] if book.authors else ""
         pool = searched_releases + _search_all(f"{book.series_name} {author}".strip())
-        all_releases = [r for r in pool if r.source != "direct_download" and _release_is_series_pack(book, r)]
+        all_releases = [
+            r for r in pool if r.source != "direct_download" and _release_is_series_pack(book, r)
+            and r.source_id and getattr(r, "seeders", None) not in (0, "0")
+        ]
         series_pack = bool(all_releases)
         if series_pack and allow_series_pack:
             logger.info(
@@ -1386,15 +1395,17 @@ def find_release_candidates(
 
     if not all_releases:
         searched = [get_source_display_name(s) for s in sources_to_search if s not in source_errors]
-        if not searched:
+        if source_errors:
             failed = ", ".join(get_source_display_name(s) for s in dict.fromkeys(source_errors))
-            return [], f"Search failed on {failed}. Try again later."
-        if content_type == "audiobook":
+            note = f"Search failed on {failed}. Try again later."
+            if searched:
+                note = f"No match on {', '.join(searched)}. {note}"
+        elif content_type == "audiobook":
             note = f"No automation resources found: no {', '.join(searched)} release matches '{book.title}'."
         else:
             note = f"Not found on {', '.join(searched)}. Book may not be available for download yet."
-        if on_miss and not source_errors and not excluded_ids:
-            on_miss(note)
+        if on_miss:
+            on_miss(note, bool(source_errors))
         return [], note
 
     # Keep the best few releases (deduped by source_id) so a dead top hit doesn't
@@ -1410,8 +1421,6 @@ def find_release_candidates(
         release_data = asdict(release)
         source_id = release_data.get("source_id", "")
         if source_id in seen_source_ids:
-            continue
-        if series_pack and (not source_id or release_data.get("seeders") in (0, "0")):
             continue
         seen_source_ids.add(source_id)
         release_data["author"] = book.authors[0] if book.authors else None
@@ -1529,7 +1538,14 @@ def _auto_download_request(
         with _retry_lock:
             failed_ids = set(_failed_release_ids.get(request_id, ()))
 
-        def on_miss(note: str) -> None:
+        # No primary sources enabled means no callback and no private lookup.
+        search_incomplete = True
+
+        def on_miss(note: str, incomplete: bool) -> None:
+            nonlocal search_incomplete
+            search_incomplete = incomplete
+            if not allow_mam or allow_series_pack or failed_ids:
+                return
             owner = mam.account()
             if not owner or _get_auth_mode() != "builtin":
                 return
@@ -1538,15 +1554,16 @@ def _auto_download_request(
             if (not admin or admin.get("role") != "admin" or not current
                     or current.get("status") != "approved" or current.get("canonical_request_id") is not None):
                 return
+            logger.info("Request #%s: starting secondary search", request_id)
             mam.tracker.prepare_review(owner, current, note)
 
         candidates, note = find_release_candidates(
             book, content_type, failed_ids, f"Request #{request_id}",
             allow_series_pack=allow_series_pack,
-            on_miss=on_miss if allow_mam and not allow_series_pack else None,
+            on_miss=on_miss,
         )
         if note:
-            _safe_update_status("failed", admin_note=note, search_failed=True)
+            _safe_update_status("failed", admin_note=note, search_failed=True, search_incomplete=search_incomplete)
             return
         if candidates and candidates[0]["series_pack"] and not allow_series_pack:
             pack = candidates[0]

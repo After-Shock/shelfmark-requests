@@ -147,12 +147,16 @@ def test_backfill_keeps_searching_after_unrelated_results():
 def test_unidentified_manual_request_searches_and_alerts_on_miss():
     from shelfmark.core import request_routes as routes
 
+    def miss(*args, on_miss, **kwargs):
+        on_miss("Not found", False)
+        return [], "Not found"
+
     req = dict(id=495, title="Lost Book", author="Right Writer", is_manual_request=True, status="approved")
     db, users = MagicMock(), MagicMock()
     db.get_request.return_value = req
     db.update_request_status.return_value = dict(req, status="failed")
     with patch.object(routes.calibre_library, "find_match", return_value=None), \
-            patch.object(routes, "find_release_candidates", return_value=([], "Not found")) as search, \
+            patch.object(routes, "find_release_candidates", side_effect=miss) as search, \
             patch.object(routes.mam, "account", return_value=None), \
             patch.object(routes, "_send_group_status_notifications"), \
             patch.object(routes, "_broadcast_request_update"), \
@@ -160,4 +164,4 @@ def test_unidentified_manual_request_searches_and_alerts_on_miss():
         routes._auto_download_request(db, users, 495, req)
     book = search.call_args.args[0]
     assert (book.title, book.authors) == ("Lost Book", ["Right Writer"])
-    push.assert_called_once_with(db.update_request_status.return_value, users, "Request Search Failed", "Not found")
+    push.assert_called_once_with(db.update_request_status.return_value, users, "No Sources Found", "Not found")
