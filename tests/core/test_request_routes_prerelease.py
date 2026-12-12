@@ -245,7 +245,8 @@ class TestAdminPrereleaseTransitions:
         provider = MagicMock()
         provider.name = "googlebooks"
         provider.search.return_value = [
-            SimpleNamespace(provider_id="gb-future", publish_date="2099-01-01")
+            SimpleNamespace(title=approved_without_metadata["title"],
+                            authors=[approved_without_metadata["author"]], provider_id="gb-future", publish_date="2099-01-01")
         ]
 
         with app.test_client() as client:
@@ -330,7 +331,8 @@ class TestAdminPrereleaseTransitions:
         provider = MagicMock()
         provider.name = "googlebooks"
         provider.search.return_value = [
-            SimpleNamespace(provider_id="gb-future", publish_date="2099-01-01")
+            SimpleNamespace(title=approved_without_metadata["title"],
+                            authors=[approved_without_metadata["author"]], provider_id="gb-future", publish_date="2099-01-01")
         ]
 
         with app.test_client() as client:
@@ -396,7 +398,8 @@ class TestAdminPrereleaseTransitions:
         provider = MagicMock()
         provider.name = "googlebooks"
         provider.search.return_value = [
-            SimpleNamespace(provider_id="gb123", publish_date="2024-01-01")
+            SimpleNamespace(title=approved_without_metadata["title"],
+                            authors=[approved_without_metadata["author"]], provider_id="gb123", publish_date="2024-01-01")
         ]
 
         with app.test_client() as client:
@@ -454,7 +457,8 @@ class TestAdminPrereleaseTransitions:
         provider = MagicMock()
         provider.name = "googlebooks"
         provider.search.return_value = [
-            SimpleNamespace(provider_id="gb123", publish_date=publish_date)
+            SimpleNamespace(title=approved_without_metadata["title"],
+                            authors=[approved_without_metadata["author"]], provider_id="gb123", publish_date=publish_date)
         ]
 
         with app.test_client() as client:
@@ -508,7 +512,8 @@ class TestAdminPrereleaseTransitions:
         provider = MagicMock()
         provider.name = "googlebooks"
         provider.search.return_value = [
-            SimpleNamespace(provider_id="gb123", publish_date=publish_date)
+            SimpleNamespace(title=approved_without_metadata["title"],
+                            authors=[approved_without_metadata["author"]], provider_id="gb123", publish_date=publish_date)
         ]
 
         with app.test_client() as client:
@@ -605,7 +610,8 @@ class TestAdminPrereleaseTransitions:
         provider = MagicMock()
         provider.name = "googlebooks"
         provider.search.return_value = [
-            SimpleNamespace(provider_id="gb-audio", publish_date="2099-01-01")
+            SimpleNamespace(title=approved_without_metadata["title"],
+                            authors=[approved_without_metadata["author"]], provider_id="gb-audio", publish_date="2099-01-01")
         ]
 
         with app.test_client() as client:

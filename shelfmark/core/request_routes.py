@@ -125,45 +125,32 @@ def _backfill_missing_metadata(request_db: RequestDB, request_id: int, req: dict
         title = req.get("title", "")
         author = req.get("author", "")
         search_attempts = [f"{title} {author}".strip(), title] if author else [title]
-        results = []
-        provider = None
+        from shelfmark.core.text_matching import normalize_text, titles_match
+
+        norm_author = normalize_text(author or "")
+
+        def matches(candidate):
+            if not titles_match(title, candidate.title):
+                return False
+            if not norm_author:
+                return True
+            return any(
+                name and (norm_author in name or name in norm_author)
+                for name in map(normalize_text, candidate.authors or [])
+            )
+
+        best_match = None
         for provider in providers():
             for attempt in search_attempts:
                 try:
                     results = provider.search(MetadataSearchOptions(query=attempt))
+                    best_match = next((book for book in results if matches(book)), None)
                 except Exception as e:
                     logger.warning(f"Request #{request_id} metadata search on {provider.name} failed: {e}")
-                    results = []
-                if results:
+                if best_match:
                     break
-            if results:
+            if best_match:
                 break
-
-        if provider is None:
-            logger.warning(f"Request #{request_id} metadata search skipped: no provider available")
-            return req
-        if not results:
-            logger.warning(f"Request #{request_id} metadata search returned no results for '{title}'")
-            return req
-
-        from shelfmark.core.audiobookshelf import _normalize, _titles_match
-
-        norm_author = _normalize(author) if author else ""
-        best_match = None
-        for candidate in results:
-            cand_title = getattr(candidate, "title", None) or ""
-            cand_authors = getattr(candidate, "authors", None) or []
-            if cand_title and not _titles_match(title, cand_title):
-                continue
-            if norm_author and cand_authors:
-                if not any(
-                    norm_author in _normalize(a) or _normalize(a) in norm_author
-                    for a in cand_authors
-                    if a
-                ):
-                    continue
-            best_match = candidate
-            break
 
         if best_match is None:
             logger.warning(
@@ -284,8 +271,7 @@ def _broadcast_request_update(request_data: dict | None = None) -> None:
 def _send_pushover(req: dict, user_db: UserDB, heading: str, note: str | None = None) -> None:
     """Pushover alert to the admin about a request (best-effort).
 
-    Pushover is kept for things that need the admin: a request needing manual
-    action, a series pack to accept, and a user reaching their weekly limit.
+    Alerts cover failed searches, reviewable releases and weekly limits.
     """
     try:
         from shelfmark.core.pushover_notifications import send_new_request_pushover
@@ -1015,6 +1001,7 @@ def _set_request_status(
     status: str,
     *,
     notify_discord: bool = True,
+    search_failed: bool = False,
     **kwargs,
 ) -> None:
     """Status change from background work: only if the request still exists and
@@ -1037,6 +1024,8 @@ def _set_request_status(
             review = mam.tracker.review_for(owner, updated) if owner else None
             if review and review["hits"]:
                 _send_pushover(updated, user_db, "Request Needs Manual Action")
+            elif search_failed:
+                _send_pushover(updated, user_db, "Request Search Failed", kwargs.get("admin_note"))
 
 
 def _queue_next_release(request_db: RequestDB, request_id: int) -> bool:
@@ -1378,7 +1367,8 @@ def find_release_candidates(
         if not _is_extra_release(book.title, r.title)
         and (_release_matches_title(book.title, r.title, book.series_position, book.series_name)
              or (r.source == "direct_download" and _release_starts_with_title(book.title, r.title)))
-        and (r.source == "direct_download" or _release_matches_author(book.authors, r))
+        and ((r.source == "direct_download" and getattr(book, "provider", None) != "manual")
+             or _release_matches_author(book.authors, r))
     ]
 
     # No release of the book itself: take a pack of its series that contains it.
@@ -1461,6 +1451,7 @@ def _auto_download_request(
     try:
         from shelfmark.download import orchestrator as backend
         from shelfmark.metadata_providers import (
+            BookMetadata,
             get_provider,
             is_provider_registered,
             get_provider_kwargs,
@@ -1470,17 +1461,28 @@ def _auto_download_request(
         provider_name = req.get("provider")
         provider_id = req.get("provider_id")
 
-        if not provider_name or not provider_id or not is_provider_registered(provider_name):
-            _safe_update_status("failed", admin_note="Metadata lookup failed — could not identify book. Try searching manually and re-requesting.")
-            return
+        book = None
+        if provider_name and provider_id and is_provider_registered(provider_name):
+            try:
+                prov = get_provider(provider_name, **get_provider_kwargs(provider_name))
+                book = prov.get_book(provider_id)
+            except Exception:
+                if not req.get("is_manual_request"):
+                    raise
+                logger.warning("Request #%s: provider lookup failed, using manual entry", request_id)
 
-        # Get book metadata from provider
-        kwargs = get_provider_kwargs(provider_name)
-        prov = get_provider(provider_name, **kwargs)
-        book = prov.get_book(provider_id)
         if not book:
-            _safe_update_status("failed", admin_note=f"Book not found in {provider_name} — metadata provider returned no data.")
-            return
+            if not req.get("is_manual_request") or not req.get("title"):
+                _safe_update_status("failed", admin_note="Metadata lookup failed — could not identify book.")
+                return
+            logger.info("Request #%s: searching releases using manual title and author", request_id)
+            book = BookMetadata(
+                provider="manual", provider_id=str(request_id), title=req["title"],
+                authors=[req["author"]] if req.get("author") else [],
+                isbn_10=req.get("isbn_10"), isbn_13=req.get("isbn_13"),
+                cover_url=req.get("cover_url"), series_name=req.get("series_name"),
+                series_position=req.get("series_position"),
+            )
 
         content_type = req.get("content_type", "ebook")
 
@@ -1544,7 +1546,7 @@ def _auto_download_request(
             on_miss=on_miss if allow_mam and not allow_series_pack else None,
         )
         if note:
-            _safe_update_status("failed", admin_note=note)
+            _safe_update_status("failed", admin_note=note, search_failed=True)
             return
         if candidates and candidates[0]["series_pack"] and not allow_series_pack:
             pack = candidates[0]

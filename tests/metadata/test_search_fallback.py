@@ -53,3 +53,13 @@ def test_nothing_anywhere(providers):
     assert used is primary and result.books == []
     with pytest.raises(RuntimeError):
         mp.search_with_fallback(_Fake("googlebooks", error=True), mp.MetadataSearchOptions(query="zzz"))
+
+
+def test_unrelated_first_page_only_replaced_by_relevant_results(providers):
+    primary = _Fake("googlebooks", [mp.BookMetadata("googlebooks", "1", "Baby Please Don't Go")])
+    options = mp.MetadataSearchOptions(query="Baby please come home Amanda Briar")
+    fallback = providers["hardcover"]
+    fallback.books = [mp.BookMetadata("hardcover", "2", "Baby, Please Come Home", authors=["Amanda Briar"])]
+    assert mp.search_with_fallback(primary, options)[0] is fallback
+    fallback.books = [mp.BookMetadata("hardcover", "3", "Baby Please Come Home", authors=["Someone Else"])]
+    assert mp.search_with_fallback(primary, options)[0] is primary

@@ -461,7 +461,7 @@ _FALLBACK_ORDER = ["hardcover", "openlibrary", "googlebooks"]
 
 
 def search_with_fallback(provider: MetadataProvider, options: "MetadataSearchOptions") -> tuple:
-    """Search the configured provider; if it errors or finds nothing, try the other enabled ones.
+    """Search the configured provider; if it errors or finds no relevant books, try the other enabled ones.
 
     Providers swallow API outages (e.g. Google Books 503s) and return no
     books, so an empty result is the only signal. Provider-specific search
@@ -471,10 +471,23 @@ def search_with_fallback(provider: MetadataProvider, options: "MetadataSearchOpt
     import logging
     from dataclasses import replace
 
+    from shelfmark.core.text_matching import title_tokens
+
+    # For plain multi-word searches, keep fuzzy hits unless another catalog
+    # covers the whole query in one title and its authors.
+    terms = set(title_tokens(options.query or ""))
+    check_relevance = (
+        options.page == 1 and not options.fields and options.search_type == SearchType.GENERAL
+        and options.sort == SortOrder.RELEVANCE and len(terms) >= 3
+    )
+
+    def relevant(books):
+        return any(terms <= set(title_tokens(" ".join([b.title, *b.authors]))) for b in books)
+
     logger = logging.getLogger(__name__)
     try:
         result = provider.search_paginated(options)
-        if result.books or not options.query:
+        if not options.query or (result.books and (not check_relevance or relevant(result.books))):
             return provider, result
     except Exception as e:
         if not options.query:
@@ -494,8 +507,8 @@ def search_with_fallback(provider: MetadataProvider, options: "MetadataSearchOpt
         except Exception as e:
             logger.warning(f"Fallback metadata search on '{name}' failed: {e}")
             continue
-        if fallback_result.books:
-            logger.info(f"'{provider.name}' found nothing for {options.query!r}; using '{name}' results")
+        if fallback_result.books and (not result or not result.books or relevant(fallback_result.books)):
+            logger.info(f"'{provider.name}' had no relevant result for {options.query!r}; using '{name}' results")
             return fallback, fallback_result
     if result is None:
         raise RuntimeError(f"{provider.display_name} search failed")

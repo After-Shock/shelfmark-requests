@@ -33,7 +33,7 @@ def test_metadata_backfill_falls_back_when_configured_provider_is_down():
     google.search.return_value = []  # Google Books answering 503
     hardcover = MagicMock()
     hardcover.name = "hardcover"
-    hardcover.search.return_value = [SimpleNamespace(provider_id="hc-1", publish_date=None)]
+    hardcover.search.return_value = [SimpleNamespace(provider_id="hc-1", title="Death of a Mortal", authors=["Someone"], publish_date=None)]
     request_db = MagicMock()
     request_db.update_request_metadata.return_value = {"id": 368, "provider": "hardcover", "provider_id": "hc-1"}
 
@@ -124,3 +124,40 @@ def test_edition_tags_are_stripped_from_request_titles():
     assert strip("Dark Age, 3 of 3 [Dramatized Adaptation]: Red Rising 5") == "Dark Age: Red Rising 5"
     assert strip("Catch-22") == "Catch-22"
     assert strip("One of Us Is Lying") == "One of Us Is Lying"
+
+
+def test_backfill_keeps_searching_after_unrelated_results():
+    from shelfmark.core import request_routes as routes
+    from shelfmark import metadata_providers as mp
+
+    primary, fallback = MagicMock(), MagicMock()
+    primary.name, fallback.name = "hardcover", "openlibrary"
+    primary.search.return_value = [mp.BookMetadata("hardcover", "1", "Lost Book", authors=["Other Writer"])]
+    fallback.search.return_value = [mp.BookMetadata("openlibrary", "2", "Lost Book", authors=["Right Writer"])]
+    db = MagicMock()
+    with patch.object(mp, "get_configured_provider", return_value=primary), \
+            patch.object(mp, "get_enabled_providers", return_value=["openlibrary"]), \
+            patch.object(mp, "get_provider", return_value=fallback), \
+            patch.object(mp, "get_provider_kwargs", return_value={}):
+        routes._backfill_missing_metadata(db, 1, {"title": "Lost Book", "author": "Right Writer"})
+    assert [c.args[0].query for c in primary.search.call_args_list] == ["Lost Book Right Writer", "Lost Book"]
+    assert db.update_request_metadata.call_args.kwargs["provider_id"] == "2"
+
+
+def test_unidentified_manual_request_searches_and_alerts_on_miss():
+    from shelfmark.core import request_routes as routes
+
+    req = dict(id=495, title="Lost Book", author="Right Writer", is_manual_request=True, status="approved")
+    db, users = MagicMock(), MagicMock()
+    db.get_request.return_value = req
+    db.update_request_status.return_value = dict(req, status="failed")
+    with patch.object(routes.calibre_library, "find_match", return_value=None), \
+            patch.object(routes, "find_release_candidates", return_value=([], "Not found")) as search, \
+            patch.object(routes.mam, "account", return_value=None), \
+            patch.object(routes, "_send_group_status_notifications"), \
+            patch.object(routes, "_broadcast_request_update"), \
+            patch.object(routes, "_send_pushover") as push:
+        routes._auto_download_request(db, users, 495, req)
+    book = search.call_args.args[0]
+    assert (book.title, book.authors) == ("Lost Book", ["Right Writer"])
+    push.assert_called_once_with(db.update_request_status.return_value, users, "Request Search Failed", "Not found")

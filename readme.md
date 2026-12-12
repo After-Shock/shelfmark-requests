@@ -7,7 +7,7 @@ This fork of [Shelfmark](https://github.com/calibrain/shelfmark) is a request po
 - **Available titles** open in the linked library. Readers can report a problem with an existing item.
 - **Released titles** are approved automatically within the reader's weekly quota. Readers can join an existing request without starting another download.
 - **Pre-releases** wait for their release date. Readers can track them in the Pre-release tab.
-- **Needs action** counts each request once when a search finds a series pack or private release the signed-in admin can review. **Active** keeps unsuccessful searches and failed downloads available for retry.
+- **Needs action** counts each request once when a search finds a series pack or private release the signed-in admin can review. **Active** keeps unsuccessful searches and failed downloads available for retry. Manual requests search by title and author even without a catalog match. With Pushover enabled, admins receive a search failure alert or a single review alert when a private release or series pack is available.
 - **Reports** lists library problems and staged replacements for admins to review. Recently fixed reports stay in **History** for undo.
 
 Shelfmark transfers completed downloads to folders. Point the ebook destination at the import folder watched by your library and the audiobook destination at the folder scanned by Audiobookshelf.
