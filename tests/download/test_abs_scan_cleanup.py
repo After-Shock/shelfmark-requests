@@ -73,7 +73,7 @@ def test_cleanup_starts_scan_only_for_imported_audiobook_torrents():
     ({"private": True}, False),
     ({"private": True, "isPrivate": False}, False),
     ({"private": False, "isPrivate": True}, False),
-    ({"private": False, "tracker": "https://t.myanonamouse.net/announce"}, False),
+    ({"private": False, "tracker": "https://tracker.example/secret/announce"}, False),
     ({"private": False, "tags": ""}, False),
     ({}, False),
 ])

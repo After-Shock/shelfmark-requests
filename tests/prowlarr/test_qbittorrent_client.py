@@ -2135,7 +2135,7 @@ def test_owner_tag_always_added(monkeypatch):
 
 @pytest.mark.parametrize("metadata", [
     {"tags": "shelfmark", "isPrivate": True},
-    {"tags": "shelfmark", "isPrivate": False, "tracker": "https://t.myanonamouse.net/announce"},
+    {"tags": "shelfmark", "isPrivate": False, "tracker": "https://tracker.example/secret/announce"},
     {"tags": "shelfmark"},
     {"tags": "shelfmark", "isPrivate": None},
     {"tags": "shelfmark", "isPrivate": "false"},

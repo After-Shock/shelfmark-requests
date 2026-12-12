@@ -5,7 +5,6 @@ import { theme } from '../theme';
 import { formatQuotaLeft } from '../utils/requestOutcome';
 import { PROBLEM_LABELS, reportStatusText } from '../utils/reportOutcome';
 import { formatRelativeTime, hasReleaseOffer } from '../utils/requestDisplay';
-import { MamReview } from './MamReview';
 import { BookThumbnail } from './shared/BookThumbnail';
 
 interface RequestsSidebarProps {
@@ -494,7 +493,7 @@ export const RequestsSidebar = ({
             )}
 
             {/* Admin note */}
-            {!!req.admin_note && !(hasOffer && req.mam_review) && (
+            {!!req.admin_note && (
               <p
                 className={`text-xs mt-1 ${req.status === 'failed' && isAdmin && !hasOffer ? 'text-red-600 dark:text-red-400 font-medium' : 'text-gray-500 dark:text-gray-400 italic'}`}
                 title={req.admin_note}
@@ -540,10 +539,6 @@ export const RequestsSidebar = ({
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                 Handled by: {req.handled_by_display_name || req.handled_by_username}
               </p>
-            )}
-
-            {isAdmin && req.status === 'failed' && req.mam_review && (
-              <MamReview key={req.updated_at} requestId={req.id} review={req.mam_review} onRefresh={onRefresh} />
             )}
 
             {/* Status badge + admin actions */}

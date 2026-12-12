@@ -327,23 +327,7 @@ export interface SearchStatusData {
 // Book request types (Overseerr-style request workflow)
 export type RequestStatus = 'pending' | 'prerelease_requested' | 'approved' | 'denied' | 'downloading' | 'fulfilled' | 'failed' | 'cancelled' | 'no_sources_requested';
 
-export interface MamReviewData {
-  error?: string;
-  hits: Array<{
-    id: string;
-    title: string;
-    author: string;
-    language: string;
-    formats: string;
-    seeders: number;
-    size: number;
-    vip: boolean;
-    free: boolean;
-  }>;
-}
-
 export interface BookRequest {
-  mam_review?: MamReviewData;
   id: number;
   user_id: number;
   status: RequestStatus;

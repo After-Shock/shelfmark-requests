@@ -60,51 +60,6 @@ AUDIOBOOK_FORMATS = ["m4b", "mp3", "m4a", "flac", "ogg", "wma", "aac", "wav", "o
 # Combined list for format detection (audiobook formats first for priority)
 ALL_BOOK_FORMATS = AUDIOBOOK_FORMATS + EBOOK_FORMATS
 
-# Map 3-char MAM language codes to 2-char ISO codes used by frontend color maps
-MAM_LANGUAGE_MAP = {
-    "eng": "en",
-    "ita": "it",
-    "spa": "es",
-    "fra": "fr",
-    "fre": "fr",
-    "ger": "de",
-    "deu": "de",
-    "por": "pt",
-    "rus": "ru",
-    "jpn": "ja",
-    "jap": "ja",
-    "chi": "zh",
-    "zho": "zh",
-    "dut": "nl",
-    "nld": "nl",
-    "swe": "sv",
-    "nor": "no",
-    "dan": "da",
-    "fin": "fi",
-    "pol": "pl",
-    "cze": "cs",
-    "ces": "cs",
-    "hun": "hu",
-    "kor": "ko",
-    "ara": "ar",
-    "heb": "he",
-    "tur": "tr",
-    "gre": "el",
-    "ell": "el",
-    "hin": "hi",
-    "tha": "th",
-    "vie": "vi",
-    "ind": "id",
-    "ukr": "uk",
-    "rom": "ro",
-    "ron": "ro",
-    "bul": "bg",
-    "cat": "ca",
-    "hrv": "hr",
-    "slv": "sl",
-    "srp": "sr",
-}
-
 # Backend safeguard: cap total Prowlarr search time per request.
 PROWLARR_SEARCH_TIMEOUT_SECONDS = 120.0
 
@@ -127,79 +82,6 @@ def _extract_format(title: str) -> Optional[str]:
                 return fmt
 
     return None
-
-
-def _extract_mam_language(raw_title: str) -> Optional[str]:
-    """
-    Extract the language code from MyAnonamouse titles.
-
-    Prowlarr's MAM parser appends a structured bracket segment like:
-      [ENG / EPUB MOBI PDF]
-
-    The language code appears before the "/" - we extract it and map to
-    the 2-char ISO code used by the frontend color maps.
-    """
-    if not raw_title:
-        return None
-
-    for bracket in re.findall(r"\[([^\]]+)\]", raw_title):
-        if "/" not in bracket:
-            continue
-
-        before_slash, _ = bracket.split("/", 1)
-        # Extract the language token (should be a 3-char code like ENG, ITA, etc.)
-        tokens = re.findall(r"[A-Za-z]+", before_slash.strip())
-
-        for token in tokens:
-            lang_code = token.lower()
-            if lang_code in MAM_LANGUAGE_MAP:
-                return MAM_LANGUAGE_MAP[lang_code]
-
-    return None
-
-
-def _extract_mam_formats(raw_title: str) -> List[str]:
-    """
-    Extract a list of formats from MyAnonamouse titles.
-
-    Prowlarr's MAM parser appends a structured bracket segment like:
-      [ENG / EPUB MOBI PDF]
-
-    We only trust this structured segment (and do not attempt generic title
-    heuristics for other indexers).
-    """
-    if not raw_title:
-        return []
-
-    format_set = set(ALL_BOOK_FORMATS)
-    for bracket in re.findall(r"\[([^\]]+)\]", raw_title):
-        if "/" not in bracket:
-            continue
-
-        _, after_slash = bracket.split("/", 1)
-        tokens = re.findall(r"[A-Za-z0-9]+", after_slash)
-
-        formats: List[str] = []
-        for token in tokens:
-            fmt = token.lower()
-            if fmt in format_set and fmt not in formats:
-                formats.append(fmt)
-
-        if formats:
-            return formats
-
-    return []
-
-
-def _formats_display(formats: List[str]) -> Optional[str]:
-    if not formats:
-        return None
-    if len(formats) == 1:
-        return formats[0]
-    if len(formats) == 2:
-        return f"{formats[0]}, {formats[1]}"
-    # Show first two formats + count of others to prevent overflow
-    return f"{formats[0]}, {formats[1]} +{len(formats) - 2}"
 
 
 # Prowlarr category IDs for content type detection
@@ -239,8 +121,6 @@ def _detect_content_type_from_categories(categories: list, fallback: str = "book
 def _prowlarr_result_to_release(
     result: dict,
     search_content_type: str = "ebook",
-    *,
-    enable_format_detection: bool = False,
 ) -> Release:
     """Convert a Prowlarr API result to a Release object."""
     raw_title = result.get("title", "Unknown")
@@ -281,20 +161,6 @@ def _prowlarr_result_to_release(
         else None
     )
 
-    format_detected: Optional[str] = None
-    formats: List[str] = []
-    formats_display: Optional[str] = None
-    language_detected: Optional[str] = None
-    if enable_format_detection:
-        book_title = str(result.get("bookTitle") or "").strip()
-        if book_title:
-            title = book_title
-
-        formats = _extract_mam_formats(str(raw_title or ""))
-        format_detected = formats[0] if formats else None
-        formats_display = _formats_display(formats)
-        language_detected = _extract_mam_language(str(raw_title or ""))
-
     # Build the source_id from GUID or generate from indexer + title
     source_id = result.get("guid") or f"{indexer}:{hash(raw_title)}"
 
@@ -323,8 +189,6 @@ def _prowlarr_result_to_release(
         source="prowlarr",
         source_id=source_id,
         title=title,
-        format=format_detected,
-        language=language_detected,
         size=_parse_size(size_bytes),
         size_bytes=size_bytes,
         download_url=None,
@@ -356,9 +220,6 @@ def _prowlarr_result_to_release(
             "minimum_ratio": result.get("minimumRatio"),
             "minimum_seed_time": result.get("minimumSeedTime"),
             "info_hash": result.get("infoHash"),
-            "formats": formats if formats else None,
-            "formats_display": formats_display,
-            # Raw torznab attributes for rich tooltips (enriched indexers)
             "torznab_attrs": result.get("torznabAttrs"),
         },
     )
@@ -607,72 +468,26 @@ class ProwlarrSource(ReleaseSource):
                 f"Searching Prowlarr: {query_type} ({len(queries)} variants), {indexer_desc}, categories={categories}"
             )
 
-        # Identify indexers that should be enriched via Torznab/Newznab.
-        enriched_indexer_ids = client.get_enriched_indexer_ids(restrict_to=indexer_ids)
-        non_enriched_indexer_ids: Optional[List[int]] = None
-        if indexer_ids:
-            non_enriched_indexer_ids = [i for i in indexer_ids if i not in enriched_indexer_ids]
-
         incomplete = False
 
         def search_indexers(query: str, cats: Optional[List[int]]) -> List[dict]:
-            """Search indexers with given categories, collecting results."""
             nonlocal incomplete
+            try:
+                raw = client.search(query=query, indexer_ids=indexer_ids or None, categories=cats)
+                incomplete |= isinstance(raw, IncompleteResults)
+                return raw or []
+            except Exception as e:
+                incomplete = True
+                logger.warning(f"Search failed for {indexer_desc}: {e}")
+
             results = []
-
-            # Search standard indexers via JSON endpoint.
-            if indexer_ids:
-                if non_enriched_indexer_ids:
-                    # Prefer a single request for selected indexers to reduce latency.
-                    try:
-                        raw = client.search(query=query, indexer_ids=non_enriched_indexer_ids, categories=cats)
-                        incomplete |= isinstance(raw, IncompleteResults)
-                        if raw:
-                            results.extend(raw)
-                    except Exception as e:
-                        incomplete = True
-                        logger.warning(
-                            f"Search failed for selected indexers {non_enriched_indexer_ids}: {e}. Falling back to per-indexer search."
-                        )
-
-                        for indexer_id in non_enriched_indexer_ids:
-                            try:
-                                raw = client.search(query=query, indexer_ids=[indexer_id], categories=cats)
-                                incomplete |= isinstance(raw, IncompleteResults)
-                                if raw:
-                                    results.extend(raw)
-                            except Exception as e:
-                                incomplete = True
-                                logger.warning(f"Search failed for indexer {indexer_id}: {e}")
-            else:
-                # Search all enabled indexers at once, then remove enriched results (re-fetched via Torznab).
+            for indexer_id in indexer_ids or []:
                 try:
-                    raw = client.search(query=query, indexer_ids=None, categories=cats)
+                    raw = client.search(query=query, indexer_ids=[indexer_id], categories=cats)
                     incomplete |= isinstance(raw, IncompleteResults)
-                    if raw:
-                        if enriched_indexer_ids:
-                            raw = [r for r in raw if r.get("indexerId") not in enriched_indexer_ids]
-                        results.extend(raw)
+                    results.extend(raw or [])
                 except Exception as e:
-                    incomplete = True
-                    logger.warning(f"Search failed for all indexers: {e}")
-
-            # Search enriched indexers via Torznab/Newznab for richer metadata.
-            for indexer_id in enriched_indexer_ids:
-                raw = client.torznab_search(indexer_id=indexer_id, query=query, categories=cats, search_type="book")
-                if raw:
-                    results.extend(raw)
-                else:
-                    # Fallback to JSON search for enriched indexers if Torznab fails.
-                    try:
-                        raw_fallback = client.search(query=query, indexer_ids=[indexer_id], categories=cats)
-                        incomplete |= isinstance(raw_fallback, IncompleteResults)
-                        if raw_fallback:
-                            results.extend(raw_fallback)
-                    except Exception as e:
-                        incomplete = True
-                        logger.warning(f"Fallback search failed for enriched indexer {indexer_id}: {e}")
-
+                    logger.warning(f"Search failed for indexer {indexer_id}: {e}")
             return results
 
         try:
@@ -714,30 +529,7 @@ class ProwlarrSource(ReleaseSource):
                     seen_keys.add(key)
                     all_results.append(r)
 
-            enriched_indexer_ids_set = set(enriched_indexer_ids)
-            results: List[Release] = []
-            enriched_source_ids: set[str] = set()
-
-            for r in all_results:
-                idx_id = r.get("indexerId")
-                try:
-                    idx_id_int = int(idx_id) if idx_id is not None else None
-                except (TypeError, ValueError):
-                    idx_id_int = None
-
-                is_enriched = bool(idx_id_int is not None and idx_id_int in enriched_indexer_ids_set)
-                release = _prowlarr_result_to_release(
-                    r,
-                    content_type,
-                    enable_format_detection=is_enriched,
-                )
-                results.append(release)
-
-                if is_enriched:
-                    enriched_source_ids.add(release.source_id)
-
-            # Sort results: enriched indexers first, then others
-            results.sort(key=lambda r: (0 if r.source_id in enriched_source_ids else 1))
+            results = [_prowlarr_result_to_release(r, content_type) for r in all_results]
 
             if results:
                 torrent_count = sum(1 for r in results if r.protocol == ReleaseProtocol.TORRENT)

@@ -248,7 +248,6 @@ function App() {
         console.error('Failed to mark requests as viewed:', error);
       }
     }
-    // The server filters expired and consumed offers locally without repeating searches.
     if (requestsEnabled) await refreshRequests();
   }, [isAdmin, requestsEnabled, refreshRequests]);
 

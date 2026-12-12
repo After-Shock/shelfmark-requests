@@ -8,6 +8,7 @@ from http import HTTPStatus
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 from typing import NoReturn, TypedDict
+from urllib.parse import urlsplit
 
 import requests
 
@@ -131,6 +132,17 @@ def _torrent_matches_download_id(torrent: object, download_id: str) -> bool:
 
 def _raise_runtime_error(message: str) -> NoReturn:
     raise RuntimeError(message)
+
+
+def _tracker_has_credentials(tracker: str) -> bool:
+    """Keep torrents with credentials or nonstandard announce paths for manual review."""
+    if not tracker:
+        return False
+    try:
+        url = urlsplit(tracker)
+    except ValueError:
+        return True
+    return bool(url.username or url.password or url.query or url.path.rstrip("/") not in ("", "/announce"))
 
 
 def _normalize_tags(raw_tags: object) -> list[str]:
@@ -718,7 +730,7 @@ class QBittorrentClient(DownloadClient):
                     or _OWNER_TAG not in _normalize_tags(getattr(torrent, "tags", None))
                     or not privacy or any(flag is not False for flag in privacy)
                     or getattr(torrent, "state", None) in _METADATA_DOWNLOAD_STATES
-                    or "myanonamouse.net" in str(getattr(torrent, "tracker", "")).lower()):
+                    or _tracker_has_credentials(str(getattr(torrent, "tracker", "") or ""))):
                 logger.info("Keeping torrent because public status and ownership could not be confirmed")
                 return False
             torrent_hash = torrent.hash

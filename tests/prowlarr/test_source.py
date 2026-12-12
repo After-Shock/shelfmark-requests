@@ -218,9 +218,6 @@ class TestProwlarrLocalizedQueries:
                 self.calls.append((query, categories))
                 return []
 
-            def get_enriched_indexer_ids(self, restrict_to=None):
-                return []
-
         import shelfmark.release_sources.prowlarr.source as prowlarr_source
 
         def fake_get(key: str, default=None):
@@ -259,9 +256,6 @@ class TestProwlarrLocalizedQueries:
                 self.calls.append((query, categories))
                 return []
 
-            def get_enriched_indexer_ids(self, restrict_to=None):
-                return []
-
         import shelfmark.release_sources.prowlarr.source as prowlarr_source
 
         def fake_get(key: str, default=None):
@@ -298,9 +292,6 @@ class TestProwlarrLocalizedQueries:
 
             def search(self, query: str, indexer_ids=None, categories=None):
                 self.queries.append(query)
-                return []
-
-            def get_enriched_indexer_ids(self, restrict_to=None):
                 return []
 
         import shelfmark.release_sources.prowlarr.source as prowlarr_source
@@ -342,9 +333,6 @@ class TestProwlarrLocalizedQueries:
 
             def search(self, query: str, indexer_ids=None, categories=None):
                 self.queries.append(query)
-                return []
-
-            def get_enriched_indexer_ids(self, restrict_to=None):
                 return []
 
         import shelfmark.release_sources.prowlarr.source as prowlarr_source

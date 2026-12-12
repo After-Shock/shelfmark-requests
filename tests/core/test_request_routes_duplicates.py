@@ -192,7 +192,9 @@ def _admin_post(app, path, *, json=None):
 def test_approve_updates_the_entire_request_group(app):
     canonical, linked = _group(app, content_type="audiobook")
 
-    response = _admin_post(app, f"/api/requests/{canonical['id']}/approve")
+    # Keep the background download and its notifications out of later tests.
+    with patch("shelfmark.core.request_routes._acquire_download_slot", return_value=False):
+        response = _admin_post(app, f"/api/requests/{canonical['id']}/approve")
 
     assert response.status_code == 200
     assert app.request_db.get_request(canonical["id"])["status"] == "approved"

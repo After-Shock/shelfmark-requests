@@ -1,7 +1,9 @@
 """Requests that failed with 'Not found' / 'Metadata lookup failed' for fixable reasons."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
+
+import pytest
 
 from shelfmark.core.search_plan import (
     ReleaseSearchPlan,
@@ -147,21 +149,55 @@ def test_backfill_keeps_searching_after_unrelated_results():
 def test_unidentified_manual_request_searches_and_alerts_on_miss():
     from shelfmark.core import request_routes as routes
 
-    def miss(*args, on_miss, **kwargs):
-        on_miss("Not found", False)
-        return [], "Not found"
-
     req = dict(id=495, title="Lost Book", author="Right Writer", is_manual_request=True, status="approved")
     db, users = MagicMock(), MagicMock()
     db.get_request.return_value = req
     db.update_request_status.return_value = dict(req, status="failed")
     with patch.object(routes.calibre_library, "find_match", return_value=None), \
-            patch.object(routes, "find_release_candidates", side_effect=miss) as search, \
-            patch.object(routes.mam, "account", return_value=None), \
+            patch.object(routes, "find_release_candidates", return_value=([], "Not found")) as search, \
             patch.object(routes, "_send_group_status_notifications"), \
             patch.object(routes, "_broadcast_request_update"), \
             patch.object(routes, "_send_pushover") as push:
         routes._auto_download_request(db, users, 495, req)
     book = search.call_args.args[0]
     assert (book.title, book.authors) == ("Lost Book", ["Right Writer"])
-    push.assert_called_once_with(db.update_request_status.return_value, users, "No Sources Found", "Not found")
+    push.assert_called_once_with(db.update_request_status.return_value, users, "Request Needs Manual Action", "Not found")
+
+
+def test_adapters_distinguish_outages_from_empty_searches(monkeypatch):
+    from shelfmark.release_sources import IncompleteResults
+    from shelfmark.release_sources.audiobookbay import scraper as abb
+    from shelfmark.release_sources.libgen import scraper as libgen
+    from shelfmark.release_sources.prowlarr.api import ProwlarrClient
+    monkeypatch.setattr(abb.downloader, "html_get_page", Mock(side_effect=TimeoutError))
+    monkeypatch.setattr(libgen, "fetch_page", Mock(return_value=None))
+    client = ProwlarrClient("https://example.invalid", "test")
+    monkeypatch.setattr(client, "_request", Mock(side_effect=TimeoutError))
+    assert isinstance(client.search("North"), IncompleteResults)
+    assert isinstance(abb.search_audiobookbay("North"), IncompleteResults)
+    assert isinstance(libgen.search_libgen("North", ["example"], max_results=5), IncompleteResults)
+
+
+
+@pytest.mark.parametrize("note", ["Not found", "Search failed on source. Try again later."])
+def test_primary_search_failure_sends_one_linked_manual_action_alert(monkeypatch, note):
+    import urllib.parse
+    from shelfmark.core import config, pushover_notifications as push, request_routes
+
+    db, users = Mock(), Mock()
+    db.get_request.return_value = db.update_request_status.return_value = dict(
+        id=8, user_id=2, title="North", author="Jane Reader", status="failed")
+    users.get_user.return_value = {"username": "reader"}
+    monkeypatch.setattr(request_routes, "_broadcast_request_update", Mock())
+    monkeypatch.setattr(request_routes, "_send_group_status_notifications", Mock())
+    monkeypatch.setattr(push, "_is_enabled", lambda: True)
+    monkeypatch.setattr(push, "_get_credentials", lambda: ("user", "token"))
+    monkeypatch.setattr(config, "config", {"PUBLIC_URL": "https://books.example/portal/"})
+    send = MagicMock()
+    monkeypatch.setattr(push.urllib.request, "urlopen", send)
+    request_routes._set_request_status(db, users, 8, "failed", admin_note=note, search_failed=True)
+    send.assert_called_once()
+    payload = urllib.parse.parse_qs(send.call_args.args[0].data.decode())
+    assert payload["title"] == ["Request Needs Manual Action"]
+    assert payload["url"] == ["https://books.example/portal/?request=8"]
+    assert all(x in payload["message"][0] for x in ("North", "Jane Reader", "reader", note))

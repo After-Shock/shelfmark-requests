@@ -75,8 +75,7 @@ def test_restart_resumes_an_approved_request_only_once(tmp_path, monkeypatch):
         {"id": rid, "approved_by": 1} for rid, s in statuses.items() if s == status
     ]
 
-    def resume(db, udb, rid, *a, allow_mam):
-        assert allow_mam is False
+    def resume(db, udb, rid, *a):
         statuses[rid] = "downloading"  # queuing the release moves it on
 
     with patch.object(request_routes, "_auto_download_request", side_effect=resume) as auto, \

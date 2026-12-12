@@ -88,28 +88,22 @@ describe('pre-release permissions', () => {
 });
 
 describe('needs action', () => {
-  const hit = { id: '12', title: 'Book', author: 'A', language: 'eng', formats: 'epub',
-    seeders: 2, size: 100, free: false, vip: false };
-
-  it.each([
-    { series_pack_offer: 'Book series' },
-    { mam_review: { hits: [hit, { ...hit, id: '13' }] } },
-  ])('counts a request with a release once and offers it to the admin', (offer) => {
+  it('counts a series pack once and offers it to the admin', () => {
+    const offer = { series_pack_offer: 'Book series' };
     tab.value = 'needs_action';
     const html = render('failed', true, offer);
     expect(html).toContain('Future book');
     expect(html).toContain('Needs action (1)');
     expect(html).toContain('aria-label="Dismiss from Needs action"');
     expect(html).toContain('>Release available<');
-    expect(html).toContain(offer.series_pack_offer ? 'Grab Series' : 'Review matches (2)');
+    expect(html).toContain('Grab Series');
     tab.value = 'all';
     expect(render('failed', true, offer)).not.toContain('Future book');
     expect(render('approved', true, offer)).not.toContain('Needs action (');
   });
 
   it.each([
-    {}, { series_pack_offer: '  ' }, { mam_review: { hits: [] } },
-    { mam_review: { hits: [], error: 'Search paused' } },
+    {}, { series_pack_offer: '  ' },
   ])('keeps failed requests without an offer retryable in Active', (extra) => {
     tab.value = 'needs_action';
     const empty = render('failed', true, extra);

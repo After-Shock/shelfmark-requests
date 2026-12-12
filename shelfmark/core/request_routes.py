@@ -9,12 +9,11 @@ import os
 import re
 import threading
 from functools import wraps
-from typing import Callable
 from zoneinfo import ZoneInfo
 
-from flask import Flask, Response, jsonify, request, session
+from flask import Flask, jsonify, request, session
 
-from shelfmark.core import calibre_library, mam
+from shelfmark.core import calibre_library
 from shelfmark.core.audiobookshelf import abs_client
 from shelfmark.core.logger import setup_logger
 from shelfmark.core import request_quota
@@ -593,36 +592,6 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
             response_data["warning"] = "Standard version already in library — request submitted for graphic/dramatized version"
         return jsonify(response_data), 201 if outcome == "created" else 200
 
-    def tracker_owner():
-        if _get_auth_mode() == "builtin" and session.get("is_admin") and session.get("user_id"):
-            owner = mam.account()
-            if owner and owner.admin_id == _get_db_user_id():
-                return owner
-        return None
-
-    @app.route("/api/requests/<int:request_id>/mam/download", methods=["POST"])
-    @_require_admin
-    def approve_mam_download(request_id):
-        owner = tracker_owner()
-        if not owner or request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
-            return jsonify(error="Access denied"), 403
-        data = request.get_json(silent=True)
-        if not isinstance(data, dict) or "tid" not in data:
-            return jsonify(error="Select a torrent to approve"), 400
-        if data.get("confirm_seeding") is not True:
-            return jsonify(error="Confirm the full download and seeding requirements first."), 400
-        try:
-            torrent = mam.tracker.download(owner, request_db.get_request(request_id), data["tid"])
-        except mam.TrackerError as exc:
-            return jsonify(error=str(exc)), 502
-        if torrent is None:
-            return jsonify(error="This offer is no longer available. Refresh requests."), 409
-        return Response(torrent, mimetype="application/x-bittorrent", headers={
-            "Content-Disposition": f'attachment; filename="book-{request_id}.torrent"',
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-        })
-
     @app.route("/api/requests", methods=["GET"])
     @_require_auth
     def list_requests_route():
@@ -657,22 +626,12 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
             count_kwargs["include_shared_prereleases"] = True
         total = request_db.count_requests(**count_kwargs)
 
-        owner = tracker_owner()
-        if owner:
-            requests_list = list(requests_list)
-            for i, row in enumerate(requests_list):
-                review = mam.tracker.review_for(owner, row)
-                if review:
-                    requests_list[i] = dict(row, mam_review=review)
-        response = jsonify({
+        return jsonify({
             "requests": requests_list,
             "total": total,
             "limit": limit,
             "offset": offset,
         })
-        if owner:
-            response.cache_control.no_store = True
-        return response
 
     @app.route("/api/requests/counts", methods=["GET"])
     @_require_auth
@@ -1003,7 +962,6 @@ def _set_request_status(
     *,
     notify_discord: bool = True,
     search_failed: bool = False,
-    search_incomplete: bool = False,
     **kwargs,
 ) -> None:
     """Status change from background work: only if the request still exists and
@@ -1020,18 +978,8 @@ def _set_request_status(
             _send_group_status_notifications(request_db, user_db, request_id, status)
         if status == "fulfilled" and updated and notify_discord:
             _send_discord_book_available(updated)
-        # Series packs send their own alert. Keep private matches out of the payload.
-        if status == "failed" and updated and not updated.get("series_pack_offer"):
-            owner = mam.account()
-            review = mam.tracker.review_for(owner, updated) if owner else None
-            if review and review["hits"]:
-                _send_pushover(updated, user_db, "Approval Required")
-            elif search_failed and review and review.get("error"):
-                _send_pushover(updated, user_db, "Secondary Search Failed",
-                               "Open the request to review the search error before retrying.")
-            elif search_failed:
-                heading = "Search Incomplete" if search_incomplete else "No Sources Found"
-                _send_pushover(updated, user_db, heading, kwargs.get("admin_note"))
+        if status == "failed" and search_failed and updated and not updated.get("series_pack_offer"):
+            _send_pushover(updated, user_db, "Request Needs Manual Action", kwargs.get("admin_note"))
 
 
 def _queue_next_release(request_db: RequestDB, request_id: int) -> bool:
@@ -1168,7 +1116,7 @@ def resume_interrupted_requests(request_db: RequestDB, user_db: UserDB) -> None:
         admin = user_db.get_user(user_id=admin_id) if admin_id else None
         logger.info("Request #%s was %s when Shelfmark restarted; resuming", req["id"], status)
         _auto_download_request(
-            request_db, user_db, req["id"], req, admin_id, (admin or {}).get("username"), allow_mam=False
+            request_db, user_db, req["id"], req, admin_id, (admin or {}).get("username")
         )
 
 
@@ -1324,12 +1272,10 @@ def find_release_candidates(
     excluded_ids: set[str],
     log_ref: str,
     allow_series_pack: bool | None = None,
-    on_miss: Callable[[str, bool], None] | None = None,
 ) -> tuple[list[dict], str | None]:
     """Search every enabled source for `book`: the best few releases as queueable dicts,
     or ([], note) when nothing matched. `excluded_ids` are source_ids never to return.
 
-    on_miss receives the public note and whether any source failed or returned partial results.
     allow_series_pack: None never falls back to series packs; True takes a pack of the
     book's series when no release of the book itself exists; False returns only the first
     eligible pack (series_pack=True) so the caller can offer it.
@@ -1404,8 +1350,6 @@ def find_release_candidates(
             note = f"No automation resources found: no {', '.join(searched)} release matches '{book.title}'."
         else:
             note = f"Not found on {', '.join(searched)}. Book may not be available for download yet."
-        if on_miss:
-            on_miss(note, bool(source_errors))
         return [], note
 
     # Keep the best few releases (deduped by source_id) so a dead top hit doesn't
@@ -1445,7 +1389,6 @@ def _auto_download_request(
     admin_user_id: int | None = None,
     admin_username: str | None = None,
     allow_series_pack: bool = False,
-    allow_mam: bool = True,
 ) -> None:
     """Search for and queue a download for an approved request.
 
@@ -1466,7 +1409,6 @@ def _auto_download_request(
             get_provider_kwargs,
         )
 
-        mam.tracker.reviews.invalidate(str(request_id))
         provider_name = req.get("provider")
         provider_id = req.get("provider_id")
 
@@ -1482,7 +1424,7 @@ def _auto_download_request(
 
         if not book:
             if not req.get("is_manual_request") or not req.get("title"):
-                _safe_update_status("failed", admin_note="Metadata lookup failed — could not identify book.")
+                _safe_update_status("failed", search_failed=True, admin_note="Metadata lookup failed — could not identify book.")
                 return
             logger.info("Request #%s: searching releases using manual title and author", request_id)
             book = BookMetadata(
@@ -1538,32 +1480,12 @@ def _auto_download_request(
         with _retry_lock:
             failed_ids = set(_failed_release_ids.get(request_id, ()))
 
-        # No primary sources enabled means no callback and no private lookup.
-        search_incomplete = True
-
-        def on_miss(note: str, incomplete: bool) -> None:
-            nonlocal search_incomplete
-            search_incomplete = incomplete
-            if not allow_mam or allow_series_pack or failed_ids:
-                return
-            owner = mam.account()
-            if not owner or _get_auth_mode() != "builtin":
-                return
-            admin = user_db.get_user(user_id=owner.admin_id)
-            current = request_db.get_request(request_id)
-            if (not admin or admin.get("role") != "admin" or not current
-                    or current.get("status") != "approved" or current.get("canonical_request_id") is not None):
-                return
-            logger.info("Request #%s: starting secondary search", request_id)
-            mam.tracker.prepare_review(owner, current, note)
-
         candidates, note = find_release_candidates(
             book, content_type, failed_ids, f"Request #{request_id}",
             allow_series_pack=allow_series_pack,
-            on_miss=on_miss,
         )
         if note:
-            _safe_update_status("failed", admin_note=note, search_failed=True, search_incomplete=search_incomplete)
+            _safe_update_status("failed", admin_note=note, search_failed=True)
             return
         if candidates and candidates[0]["series_pack"] and not allow_series_pack:
             pack = candidates[0]
