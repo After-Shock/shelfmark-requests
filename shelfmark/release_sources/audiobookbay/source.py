@@ -212,21 +212,29 @@ class AudiobookBaySource(ReleaseSource):
         query_lower = deduped_queries[0].lower()
         
         try:
-            for index, query in enumerate(deduped_queries):
+            attempts = [(hostname, query) for query in deduped_queries]
+            if config.get("ABB_FI_FALLBACK", False) and hostname.lower().rstrip(".") != scraper.FI_HOST:
+                # Limit the extra request to a single broad title or manual search.
+                fallback_query = (plan.manual_query or book.title or deduped_queries[0]).strip()
+                attempts.append((scraper.FI_HOST, fallback_query or deduped_queries[0]))
+
+            for index, (search_host, query) in enumerate(attempts):
+                fallback = search_host != hostname
                 query_lower = query.lower()
-                logger.info(f"Searching AudiobookBay for: {query_lower}")
+                logger.info("Searching %s for: %s", search_host, query_lower)
 
                 # Search AudiobookBay
                 results = scraper.search_audiobookbay(
                     query=query_lower,
-                    max_pages=max_pages,
-                    hostname=hostname,
-                    exact_phrase=exact_phrase,
+                    max_pages=1 if fallback else max_pages,
+                    hostname=search_host,
+                    exact_phrase=exact_phrase and not fallback,
+                    detail_host=hostname if fallback else None,
                 )
 
                 incomplete |= isinstance(results, IncompleteResults)
                 # For auto-generated queries, fallback to broad matching if exact phrase returns nothing.
-                if exact_phrase and not results and not plan.manual_query:
+                if exact_phrase and not fallback and not results and not plan.manual_query:
                     logger.info("No exact phrase results, retrying AudiobookBay search without quotes")
                     results = scraper.search_audiobookbay(
                         query=query_lower,
@@ -247,11 +255,11 @@ class AudiobookBaySource(ReleaseSource):
                 if results:
                     break
 
-                if index < len(deduped_queries) - 1:
+                if index < len(attempts) - 1:
                     logger.info(
                         "No AudiobookBay results for '%s', retrying with '%s'",
                         query_lower,
-                        deduped_queries[index + 1].lower(),
+                        attempts[index + 1][1].lower(),
                     )
             
             releases = []

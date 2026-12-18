@@ -4,7 +4,7 @@ import base64
 import re
 import time
 from typing import Any, List, Optional, Dict
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -28,6 +28,7 @@ DEFAULT_TRACKERS = [
 ]
 
 # ABB request behavior tuning
+FI_HOST = "audiobookbay.fi"
 SEARCH_PAGE_RETRY_ATTEMPTS = 2
 DETAIL_PAGE_RETRY_ATTEMPTS = 2
 FIRST_PAGE_SESSION_REFRESH_ATTEMPTS = 2
@@ -124,11 +125,34 @@ def _decode_post(post: Any) -> Any:
     return BeautifulSoup(html, "html.parser")
 
 
+class _FiSearchSession(requests.Session):
+    """Isolate the certificate exception to one anonymous search, without redirects."""
+
+    def get(self, url, **kwargs):
+        parsed = urlsplit(url)
+        if (parsed.scheme, parsed.netloc, parsed.path) != ("https", FI_HOST, "/") or not parsed.query.startswith("s="):
+            raise ValueError("Unexpected AudiobookBay fallback URL")
+        self.trust_env = False
+        kwargs.update(allow_redirects=False, timeout=5, verify=True, cookies={})
+        try:
+            response = super().get(url, **kwargs)
+        except requests.exceptions.SSLError as exc:
+            if "CERTIFICATE_VERIFY_FAILED" not in str(exc):
+                raise
+            logger.warning("Retrying audiobookbay.fi search without certificate verification")
+            kwargs["verify"] = False
+            response = super().get(url, **kwargs)
+        if response.status_code != 200:
+            raise requests.HTTPError("Unexpected AudiobookBay fallback response", response=response)
+        return response
+
+
 def search_audiobookbay(
     query: str,
     max_pages: int = 1,
     hostname: str = "audiobookbay.lu",
     exact_phrase: bool = False,
+    detail_host: Optional[str] = None,
 ) -> List[Dict[str, str]]:
     """Search AudiobookBay for audiobooks matching the query.
     
@@ -137,6 +161,7 @@ def search_audiobookbay(
         max_pages: Maximum number of pages to fetch
         hostname: AudiobookBay hostname (e.g., "audiobookbay.lu")
         exact_phrase: Wrap query in quotes for exact phrase matching
+        detail_host: Primary host for detail links when using the optional .fi fallback.
         
     Returns:
         List of dicts with keys: title, link, cover, language, format, bitrate, size, posted_date
@@ -145,7 +170,10 @@ def search_audiobookbay(
     # ABB 301s any search containing uppercase letters to its homepage (seen 2026-10-24).
     query = normalize_search_punctuation(query).lower()
     rate_limit_delay = config.get("ABB_RATE_LIMIT_DELAY", 1.0)
-    session = requests.Session()
+    fallback = detail_host is not None
+    if fallback and (hostname != FI_HOST or not detail_host or detail_host.lower() == FI_HOST):
+        raise ValueError("Invalid AudiobookBay fallback configuration")
+    session = _FiSearchSession() if fallback else requests.Session()
 
     # Iterate through pages
     for page in range(1, max_pages + 1):
@@ -168,7 +196,7 @@ def search_audiobookbay(
             # Reuse shared HTTP fetch logic (without bypasser)
             page_html, final_url = downloader.html_get_page(
                 primary_url,
-                retry=SEARCH_PAGE_RETRY_ATTEMPTS,
+                retry=1 if fallback else SEARCH_PAGE_RETRY_ATTEMPTS,
                 use_bypasser=False,
                 allow_bypasser_fallback=False,
                 include_response_url=True,
@@ -180,7 +208,7 @@ def search_audiobookbay(
 
             # ABB can intermittently fail even with a valid URL.
             # If page 1 fails, refresh the session and retry the exact same URL.
-            if page == 1 and (not page_html or was_home_redirect):
+            if not fallback and page == 1 and (not page_html or was_home_redirect):
                 for refresh_attempt in range(1, FIRST_PAGE_SESSION_REFRESH_ATTEMPTS + 1):
                     session = requests.Session()
                     _bootstrap_abb_session(hostname, session, SEARCH_PAGE_RETRY_ATTEMPTS)
@@ -242,10 +270,19 @@ def search_audiobookbay(
                     if not link:
                         continue
                     
+                    if fallback:
+                        # Only carry a book slug across to the trusted detail host.
+                        parsed = urlsplit(link)
+                        if parsed.netloc not in (FI_HOST, detail_host) or not re.fullmatch(
+                            r"/abss?/[\w-]+/?", parsed.path
+                        ):
+                            continue
+                        link = f"https://{detail_host}{parsed.path}"
+
                     # Extract cover image (try .postContent .center img first, then fallback to any img)
                     cover = None
                     cover_elem = post.select_one('.postContent .center img') or post.select_one('img')
-                    if cover_elem:
+                    if cover_elem and not fallback:
                         cover = _normalize_result_url(cover_elem.get('src', ''), hostname) or None
                     
                     # Extract language from .postInfo

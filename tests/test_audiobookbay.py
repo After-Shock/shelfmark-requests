@@ -362,3 +362,82 @@ def test_audiobook_goes_to_a_new_folder_when_the_book_folder_is_taken(tmp_path, 
         "Lucy Score/Riley Thorn and the Dead Guy Next Door (2)/Riley Thorn and the Dead Guy Next Door.mp3"
     ]
     assert sorted(f.name for f in existing.iterdir()) == ["Riley Thorn and the Dead Guy Next Door - 01.mp3"]
+
+
+def test_fi_fallback_is_opt_in_and_only_runs_after_primary_miss():
+    from shelfmark.release_sources.audiobookbay import source
+
+    primary = "audiobookbay.lu"
+    settings = {"ABB_HOSTNAME": primary}
+    plan = MagicMock(manual_query="Dune")
+    hit = {"title": "Dune", "link": "https://audiobookbay.lu/abss/dune/"}
+    with patch.object(config, "get", side_effect=settings.get), patch.object(
+        source.scraper, "search_audiobookbay", return_value=[]
+    ) as search:
+        abb = source.AudiobookBaySource()
+        assert not abb.search(MagicMock(), plan, content_type="audiobook")
+        assert search.call_count == 1
+        settings["ABB_FI_FALLBACK"] = True
+        search.reset_mock()
+        search.side_effect = [[hit], [], [hit]]
+        assert abb.search(MagicMock(), plan, content_type="audiobook")
+        assert search.call_count == 1
+        assert abb.search(MagicMock(), plan, content_type="audiobook")
+        assert [c.kwargs["hostname"] for c in search.call_args_list] == [primary, primary, "audiobookbay.fi"]
+
+
+def test_fi_search_retries_only_certificate_errors_and_keeps_downloads_on_primary():
+    import requests
+    from shelfmark.release_sources.audiobookbay import scraper
+
+    page = requests.Response()
+    page.status_code = 200
+    page.url = "https://audiobookbay.fi/?s=dune"
+    page._content = b"""
+    <div class="post"><div class="postTitle"><h2><a href="/abss/dune/">Dune</a></h2></div>
+    <img src="https://evil.example/x"></div>
+    <div class="post"><div class="postTitle"><h2><a href="https://evil.example/abss/x/">Dune</a></h2></div></div>
+    <div class="post"><div class="postTitle"><h2><a href="/admin/">Dune</a></h2></div></div>"""
+    with patch.object(requests.Session, "get", side_effect=[
+        requests.exceptions.SSLError("CERTIFICATE_VERIFY_FAILED"), page,
+    ]) as get, patch.object(scraper.downloader.network, "ensure_public_destination"):
+        results = scraper.search_audiobookbay("dune", hostname="audiobookbay.fi", detail_host="audiobookbay.lu")
+    assert [c.kwargs["verify"] for c in get.call_args_list] == [True, False]
+    assert all(c.kwargs["allow_redirects"] is False for c in get.call_args_list)
+    assert [r["link"] for r in results] == ["https://audiobookbay.lu/abss/dune/"]
+    assert results[0]["cover"] is None
+
+
+def test_fi_search_does_not_retry_timeouts_other_tls_errors_or_redirects():
+    import requests
+    from shelfmark.release_sources import IncompleteResults
+    from shelfmark.release_sources.audiobookbay import scraper
+
+    redirect = requests.Response()
+    redirect.status_code = 302
+    redirect.headers["Location"] = "https://example.org/"
+    for outcome in [requests.Timeout(), requests.exceptions.SSLError("TLS handshake failed"), redirect]:
+        with patch.object(requests.Session, "get", side_effect=[outcome]) as get, patch.object(
+            scraper.downloader.network, "ensure_public_destination"
+        ):
+            results = scraper.search_audiobookbay("dune", hostname="audiobookbay.fi", detail_host="audiobookbay.lu")
+        assert isinstance(results, IncompleteResults)
+        get.assert_called_once()
+        assert get.call_args.kwargs["verify"] is True
+        assert get.call_args.kwargs["allow_redirects"] is False
+
+
+def test_fi_exception_rejects_other_origins_and_non_search_urls():
+    import pytest
+    import requests
+    from shelfmark.release_sources.audiobookbay.scraper import _FiSearchSession
+
+    with _FiSearchSession() as session, patch.object(requests.Session, "get") as get:
+        for url in (
+            "https://audiobookbay.fi.example/?s=dune", "https://audiobookbay.fi@evil.example/?s=dune",
+            "http://audiobookbay.fi/?s=dune", "https://audiobookbay.fi:8443/?s=dune",
+            "https://audiobookbay.fi/abss/dune/",
+        ):
+            with pytest.raises(ValueError):
+                session.get(url)
+        get.assert_not_called()

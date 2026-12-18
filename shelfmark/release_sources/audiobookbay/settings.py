@@ -29,6 +29,13 @@ def audiobookbay_config_settings():
             required=True,
             show_when={"field": "ABB_ENABLED", "value": True},
         ),
+        CheckboxField(
+            key="ABB_FI_FALLBACK",
+            label="Try audiobookbay.fi after a missed search",
+            description="Search audiobookbay.fi once if the primary host finds no relevant results. If certificate validation fails, the retry may expose your query or return altered results. Download details stay on the primary host.",
+            default=False,
+            show_when={"field": "ABB_ENABLED", "value": True},
+        ),
         NumberField(
             key="ABB_PAGE_LIMIT",
             label="Max Pages to Search",
