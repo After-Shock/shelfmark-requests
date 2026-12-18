@@ -33,7 +33,6 @@ from shelfmark.release_sources import (
     ReleaseProtocol,
     ReleaseSource,
     DownloadHandler,
-    register_source,
     register_handler,
     ReleaseColumnConfig,
     ColumnSchema,
@@ -1116,17 +1115,17 @@ def _book_info_to_release(book_info: BookInfo) -> Release:
     )
 
 
-@register_source("direct_download")
 class DirectDownloadSource(ReleaseSource):
     """
-    Direct download source - searches web sources for books.
+    Legacy Anna's Archive direct download source (unregistered / disabled).
 
-    This wraps the search_books() functionality to provide releases
-    via the plugin interface.
+    Anna's Archive is no longer active, so this source is excluded from the
+    release source registry and search pipeline.
     """
     name = "direct_download"
     display_name = "Direct Download"
     supported_content_types = ["ebook"]  # Direct downloads only support ebooks
+    can_be_default = False
 
     def __init__(self):
         # Tracks which search method was used in the last search() call
@@ -1274,8 +1273,8 @@ class DirectDownloadSource(ReleaseSource):
         return IncompleteResults(hits) if incomplete else hits
 
     def is_available(self) -> bool:
-        """Direct download is always available."""
-        return True
+        """Disabled because Anna's Archive is no longer available."""
+        return False
 
 
 @register_handler("direct_download")

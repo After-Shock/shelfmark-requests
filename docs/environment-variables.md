@@ -306,11 +306,11 @@ Send a Discord notification when a requested book becomes available.
 
 | Variable | Description | Type | Default |
 |----------|-------------|------|---------|
-| `SEARCH_MODE` | How you want to search for and download books. | string (choice) | `direct` |
+| `SEARCH_MODE` | How you want to search for and download books. | string (choice) | `universal` |
 | `AA_DEFAULT_SORT` | Default sort order for search results. | string (choice) | `relevance` |
 | `METADATA_PROVIDER` | Choose which metadata provider to use for book searches. | string (choice) | `openlibrary` |
 | `METADATA_PROVIDER_AUDIOBOOK` | Metadata provider for audiobook searches. Uses the book provider if not set. | string (choice) | _empty string_ |
-| `DEFAULT_RELEASE_SOURCE` | The release source tab to open by default in the release modal. | string (choice) | `direct_download` |
+| `DEFAULT_RELEASE_SOURCE` | The release source tab to open by default in the release modal. | string (choice) | `libgen` |
 
 <details>
 <summary>Detailed descriptions</summary>
@@ -322,7 +322,7 @@ Send a Discord notification when a requested book becomes available.
 How you want to search for and download books.
 
 - **Type:** string (choice)
-- **Default:** `direct`
+- **Default:** `universal`
 - **Options:** `direct` (Direct), `universal` (Universal)
 
 #### `AA_DEFAULT_SORT`
@@ -362,8 +362,8 @@ Metadata provider for audiobook searches. Uses the book provider if not set.
 The release source tab to open by default in the release modal.
 
 - **Type:** string (choice)
-- **Default:** `direct_download`
-- **Options:** `direct_download` (Direct Download), `prowlarr` (Prowlarr), `audiobookbay` (AudiobookBay), `libgen` (Libgen), `zlib` (Z-Library)
+- **Default:** `libgen`
+- **Options:** `prowlarr` (Prowlarr), `audiobookbay` (AudiobookBay), `libgen` (Libgen), `zlib` (Z-Library)
 
 </details>
 
@@ -917,6 +917,7 @@ Automatically retry search without category filtering if no results are found
 |----------|-------------|------|---------|
 | `ABB_ENABLED` | Enable AudiobookBay as a release source for audiobooks. | boolean | `false` |
 | `ABB_HOSTNAME` | AudiobookBay domain (e.g., audiobookbay.lu, audiobookbay.is). Required to enable searches. | string | _empty string_ |
+| `ABB_FI_FALLBACK` | Search audiobookbay.fi once if the primary host finds no relevant results. If certificate validation fails, the retry may expose your query or return altered results. Download details stay on the primary host. | boolean | `false` |
 | `ABB_PAGE_LIMIT` | Maximum number of search result pages to fetch (1-10). | number | `1` |
 | `ABB_EXACT_PHRASE` | Wrap generated queries in quotes for stricter matching. If no results are found, Shelfmark retries without quotes. | boolean | `false` |
 | `ABB_RATE_LIMIT_DELAY` | Delay between requests in seconds to avoid rate limiting (0-10). | number | `1.0` |
@@ -942,6 +943,15 @@ AudiobookBay domain (e.g., audiobookbay.lu, audiobookbay.is). Required to enable
 - **Type:** string
 - **Default:** _empty string_
 - **Required:** Yes
+
+#### `ABB_FI_FALLBACK`
+
+**Try audiobookbay.fi after a missed search**
+
+Search audiobookbay.fi once if the primary host finds no relevant results. If certificate validation fails, the retry may expose your query or return altered results. Download details stay on the primary host.
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `ABB_PAGE_LIMIT`
 
@@ -1518,7 +1528,7 @@ Timeout for external bypasser requests in milliseconds.
 
 | Variable | Description | Type | Default |
 |----------|-------------|------|---------|
-| `OPEN_SLUM_ORDER` | Rank LibGen mirrors before use and Anna’s Archive mirrors in Auto mode on startup or settings changes. Keep all fallbacks and pinned URLs. | boolean | `false` |
+| `OPEN_SLUM_ORDER` | Rank LibGen mirrors before use. Keep all fallbacks and pinned URLs. | boolean | `false` |
 | `AA_BASE_URL` | Select 'Auto' to try mirrors from your list on startup and fall back on failures. Choosing a specific mirror locks Shelfmark to that mirror (no fallback). | string (choice) | `auto` |
 | `AA_MIRROR_URLS` | Editable list of AA mirrors. Used to populate the Primary Mirror dropdown and the order used when Auto is selected. Type a URL and press Enter to add. Order matters for auto-rotation | string | `https://annas-archive.gl,https://annas-archive.pk,https://annas-archive.gd` |
 | `AA_ADDITIONAL_URLS` | Deprecated. Use Mirrors instead. This is kept for backwards compatibility with existing installs and environment variables. | string | _none_ |
@@ -1535,7 +1545,7 @@ Timeout for external bypasser requests in milliseconds.
 
 **Prefer healthy mirrors**
 
-Rank LibGen mirrors before use and Anna’s Archive mirrors in Auto mode on startup or settings changes. Keep all fallbacks and pinned URLs.
+Rank LibGen mirrors before use. Keep all fallbacks and pinned URLs.
 
 - **Type:** boolean
 - **Default:** `false`

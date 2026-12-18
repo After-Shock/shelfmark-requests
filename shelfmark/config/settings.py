@@ -516,7 +516,7 @@ def search_mode_settings():
                 {
                     "value": "direct",
                     "label": "Direct",
-                    "description": "Search web sources for books and download directly. Works out of the box.",
+                    "description": "Legacy mode (Anna's Archive is no longer available). Use Universal mode instead.",
                 },
                 {
                     "value": "universal",
@@ -524,7 +524,7 @@ def search_mode_settings():
                     "description": "Metadata-based search with downloads from all sources. Book and Audiobook support.",
                 },
             ],
-            default="direct",
+            default="universal",
         ),
         SelectField(
             key="AA_DEFAULT_SORT",
@@ -561,7 +561,7 @@ def search_mode_settings():
             label="Default Release Source",
             description="The release source tab to open by default in the release modal.",
             options=_get_release_source_options,  # Callable - evaluated lazily to avoid circular imports
-            default="direct_download",
+            default="libgen",
             show_when={"field": "SEARCH_MODE", "value": "universal"},
         ),
     ]
@@ -1253,7 +1253,7 @@ def mirror_settings():
         CheckboxField(
             key="OPEN_SLUM_ORDER",
             label="Prefer healthy mirrors",
-            description="Rank LibGen mirrors before use and Anna’s Archive mirrors in Auto mode on startup or settings changes. Keep all fallbacks and pinned URLs.",
+            description="Rank LibGen mirrors before use. Keep all fallbacks and pinned URLs.",
             default=False,
         ),
         # === PRIMARY SOURCE ===

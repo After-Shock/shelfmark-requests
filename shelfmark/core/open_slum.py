@@ -95,7 +95,6 @@ def report() -> dict:
         return {"success": False, "message": "No recent OpenSLUM report. Mirror order is unchanged."}
     generated, statuses = data
     groups = {
-        "Anna’s Archive": mirrors.get_aa_mirrors(),
         "Library Genesis": mirrors.get_libgen_mirrors(),
         "Z-Library": mirrors.get_zlib_mirrors(),
         "Welib": mirrors.get_welib_mirrors(),

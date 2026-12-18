@@ -1160,7 +1160,7 @@ def update_settings(tab_name: str, values: Dict[str, Any]) -> Dict[str, Any]:
                 logger.warning(f"Failed to apply certificate validation setting: {e}")
 
         # Apply AA mirror settings changes live (mirrors tab)
-        aa_keys = {"AA_BASE_URL", "AA_MIRROR_URLS", "AA_ADDITIONAL_URLS", "OPEN_SLUM_ORDER"}
+        aa_keys = {"AA_BASE_URL", "AA_MIRROR_URLS", "AA_ADDITIONAL_URLS"}
         if (
             config_obj is not None
             and tab_name == "mirrors"

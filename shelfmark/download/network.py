@@ -1201,7 +1201,7 @@ def init_aa(force: bool = False) -> None:
 
 def init(force: bool = False) -> None:
     """
-    Initialize network state (DNS resolvers and AA mirror selection).
+    Initialize network state (DNS resolvers).
 
     Called lazily on first network operation. Safe to call repeatedly;
     later calls no-op unless force=True.
@@ -1213,11 +1213,8 @@ def init(force: bool = False) -> None:
         # Double-check after acquiring lock
         if _initialized and not force:
             return
-        # Do the work first, then set flag to prevent race conditions
-        # where another thread sees _initialized=True but _aa_base_url is still empty
         try:
             init_dns(force=force)
-            init_aa(force=force)
             # Only set flag AFTER work completes successfully
             _initialized = True
         except Exception:
@@ -1227,6 +1224,7 @@ def init(force: bool = False) -> None:
 def get_aa_base_url():
     """Get current AA base URL."""
     _ensure_initialized()
+    init_aa()
     return _aa_base_url
 
 def is_aa_auto_mode() -> bool:
@@ -1243,11 +1241,13 @@ def is_aa_auto_mode() -> bool:
 def get_available_aa_urls():
     """Get list of configured AA URLs (copy)."""
     _ensure_initialized()
+    init_aa()
     return _aa_urls.copy()
 
 def set_aa_url_index(new_index: int) -> bool:
     """Set AA base URL by index in available list; returns True if applied."""
     _ensure_initialized()
+    init_aa()
     global _aa_base_url, _current_aa_url_index
     if new_index < 0 or new_index >= len(_aa_urls):
         return False

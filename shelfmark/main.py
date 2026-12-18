@@ -20,7 +20,6 @@ from werkzeug.security import check_password_hash, safe_join
 from werkzeug.wrappers import Response
 
 from shelfmark.download import orchestrator as backend
-from shelfmark.release_sources.direct_download import SearchUnavailable
 from shelfmark.config.settings import _SUPPORTED_BOOK_LANGUAGE
 from shelfmark.config.env import (
     BUILD_VERSION, CONFIG_DIR, CWA_DB_PATH, DEBUG,
@@ -633,15 +632,7 @@ def api_search() -> Union[Response, Tuple[Response, int]]:
     if not query and not any(vars(filters).values()):
         return jsonify([])
 
-    try:
-        books = backend.search_books(query, filters)
-        return jsonify(books)
-    except SearchUnavailable as e:
-        logger.warning(f"Search unavailable: {e}")
-        return jsonify({"error": "Search service unavailable"}), 503
-    except Exception as e:
-        logger.error_trace(f"Search error: {e}")
-        return jsonify({"error": "Search failed"}), 500
+    return jsonify({"error": "Anna's Archive search is no longer available"}), 503
 
 @app.route('/api/info', methods=['GET'])
 @login_required
@@ -780,10 +771,10 @@ def api_config() -> Union[Response, Tuple[Response, int]]:
             "default_language": app_config.BOOK_LANGUAGE,
             "supported_formats": app_config.SUPPORTED_FORMATS,
             "supported_audiobook_formats": app_config.SUPPORTED_AUDIOBOOK_FORMATS,
-            "search_mode": app_config.get("SEARCH_MODE", "direct"),
+            "search_mode": app_config.get("SEARCH_MODE", "universal"),
             "metadata_sort_options": get_provider_sort_options(),
             "metadata_search_fields": get_provider_search_fields(),
-            "default_release_source": app_config.get("DEFAULT_RELEASE_SOURCE", "direct_download"),
+            "default_release_source": app_config.get("DEFAULT_RELEASE_SOURCE", "libgen"),
             "books_output_mode": "folder",
             "auto_open_downloads_sidebar": app_config.get("AUTO_OPEN_DOWNLOADS_SIDEBAR", True),
             "download_to_browser": app_config.get("DOWNLOAD_TO_BROWSER", False),
@@ -2026,9 +2017,7 @@ def api_releases() -> Union[Response, Tuple[Response, int]]:
         if source_filter:
             sources_to_search = [source_filter]
         elif provider == "direct_download":
-            # Direct mode has no metadata-provider fanout; keep release browsing focused
-            # on Direct Download results (same dataset as legacy direct search).
-            sources_to_search = ["direct_download"]
+            sources_to_search = []
         else:
             # Search only enabled sources
             sources_to_search = [src["name"] for src in list_available_sources() if src["enabled"]]

@@ -1280,8 +1280,10 @@ def get_bypassed_page(
     url: str, selector: network.AAMirrorSelector | None = None, cancel_flag: Event | None = None
 ) -> str | None:
     """Fetch HTML content from a URL using the internal Cloudflare Bypasser."""
-    sel = selector or network.AAMirrorSelector()
-    attempt_url = sel.rewrite(url)
+    sel = selector or (
+        network.AAMirrorSelector() if network.should_rotate_dns_for_url(url) else None
+    )
+    attempt_url = sel.rewrite(url) if sel is not None else url
     hostname = urlparse(attempt_url).hostname or ""
 
     # Never spend a minutes-long Chrome solve on a host that is throttling this IP: the solve
@@ -1297,6 +1299,8 @@ def get_bypassed_page(
         return cached_result
 
     def _next_mirror_url() -> str | None:
+        if sel is None:
+            return None
         _check_cancellation(cancel_flag, "Bypass cancelled")
         new_base, action = sel.next_mirror_or_rotate_dns()
         return sel.rewrite(url) if action in ("mirror", "dns") and new_base else None
@@ -1313,7 +1317,7 @@ def get_bypassed_page(
     else:
         # A mirror whose DDoS-Guard challenge can't be solved comes back empty
         # rather than raising; move to the next AA mirror instead of retrying it.
-        aa_hosts = {urlparse(u).hostname for u in sel.aa_urls}
+        aa_hosts = {urlparse(u).hostname for u in sel.aa_urls} if sel is not None else set()
         if not response_html.strip() and hostname in aa_hosts:
             next_url = _next_mirror_url()
             if next_url:

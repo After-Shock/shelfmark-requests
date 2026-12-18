@@ -200,17 +200,19 @@ def _is_retryable_error(e: Exception) -> bool:
 
 
 def _try_rotation(
-    original_url: str, current_url: str, selector: network.AAMirrorSelector
+    original_url: str, current_url: str, selector: network.AAMirrorSelector | None
 ) -> str | None:
     """Try mirror/DNS rotation. Returns new URL or None."""
-    aa_base_url = network.get_aa_base_url()
-    if aa_base_url and current_url.startswith(aa_base_url):
-        new_base, action = selector.next_mirror_or_rotate_dns()
-        if action in ("mirror", "dns") and new_base:
-            new_url = selector.rewrite(original_url)
-            logger.info("[%s] switching to: %s", action, new_url)
-            return new_url
-    elif network.should_rotate_dns_for_url(current_url) and network.rotate_dns_provider():
+    if selector is not None:
+        aa_base_url = network.get_aa_base_url()
+        if aa_base_url and current_url.startswith(aa_base_url):
+            new_base, action = selector.next_mirror_or_rotate_dns()
+            if action in ("mirror", "dns") and new_base:
+                new_url = selector.rewrite(original_url)
+                logger.info("[%s] switching to: %s", action, new_url)
+                return new_url
+            return None
+    if network.should_rotate_dns_for_url(current_url) and network.rotate_dns_provider():
         logger.info("[dns-rotate] retrying: %s", original_url)
         return original_url
     return None
@@ -287,9 +289,10 @@ def html_get_page(
     retry_limit = (
         retry if retry is not None else (configured_retry if configured_retry is not None else 1)
     )
-    selector = selector or network.AAMirrorSelector()
+    if selector is None and network.should_rotate_dns_for_url(url):
+        selector = network.AAMirrorSelector()
     original_url = url
-    current_url = selector.rewrite(original_url)
+    current_url = selector.rewrite(original_url) if selector is not None else original_url
     try:
         network.ensure_public_destination(current_url)
     except network.UnsafeDestinationError as e:
@@ -499,8 +502,10 @@ def download_url(
     referer: str | None = None,
 ) -> BytesIO | None:
     """Download content from URL with automatic retry and resume support."""
-    selector = _selector or network.AAMirrorSelector()
-    current_url = selector.rewrite(link)
+    selector = _selector or (
+        network.AAMirrorSelector() if network.should_rotate_dns_for_url(link) else None
+    )
+    current_url = selector.rewrite(link) if selector is not None else link
     try:
         network.ensure_public_destination(current_url)
     except network.UnsafeDestinationError as e:

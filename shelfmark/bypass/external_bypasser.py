@@ -103,12 +103,14 @@ def get_bypassed_page(
     """Fetch HTML via external bypasser with retries and mirror rotation."""
     from shelfmark.download import network as network_module
 
-    sel = selector or network_module.AAMirrorSelector()
+    sel = selector or (
+        network_module.AAMirrorSelector() if network_module.should_rotate_dns_for_url(url) else None
+    )
 
     for attempt in range(1, MAX_RETRY + 1):
         _check_cancelled(cancel_flag, "by user")
 
-        attempt_url = sel.rewrite(url)
+        attempt_url = sel.rewrite(url) if sel is not None else url
         result = _fetch_via_bypasser(attempt_url)
         if result:
             return result
@@ -121,8 +123,9 @@ def get_bypassed_page(
 
         _sleep_with_cancellation(delay, cancel_flag)
 
-        new_base, action = sel.next_mirror_or_rotate_dns()
-        if action in ("mirror", "dns") and new_base:
-            logger.info(f"Rotated {action} for retry")
+        if sel is not None:
+            new_base, action = sel.next_mirror_or_rotate_dns()
+            if action in ("mirror", "dns") and new_base:
+                logger.info(f"Rotated {action} for retry")
 
     return None
