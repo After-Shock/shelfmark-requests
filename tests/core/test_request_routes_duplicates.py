@@ -602,3 +602,89 @@ def test_regular_users_can_read_but_cannot_modify_prereleases(app, builtin_auth,
         response = client.open(f"/api/requests/{req['id']}" + (f'/{path}' if path else ''), method=method, json=payload)
     assert response.status_code == (400 if method == 'DELETE' and viewer == 1 else 403)
     assert app.request_db.get_request(req['id']) == before
+
+
+def test_request_sync_only_sends_changed_visible_rows(app, request_db, grouped_requests):
+    canonical, linked = grouped_requests
+    with patch("shelfmark.core.request_routes._get_auth_mode", return_value="builtin"), app.test_client() as client:
+        login(client, 1, is_admin=True)
+        old = client.get("/api/requests").get_json()
+        assert "snapshot" not in old
+        assert "description" in old["requests"][0]
+
+        def sync(snapshot="start"):
+            response = client.get("/api/requests", query_string={"sync": snapshot})
+            assert response.cache_control.no_store
+            return response.get_json()
+
+        initial = sync()
+        assert "delta" not in initial
+        assert initial["counts"] == client.get("/api/requests/counts").get_json()
+        assert [r["id"] for r in initial["requests"]] == [canonical["id"]]
+        assert "description" not in initial["requests"][0]
+        assert initial["requests"][0]["requester_count"] == 2
+        same = sync(initial["snapshot"])
+        assert same["delta"] and not same["requests"] and "order" not in same
+
+        # A linked request affects the canonical row even without touching its timestamp.
+        request_db.delete_request(linked["id"])
+        changed = sync(same["snapshot"])
+        assert changed["delta"] and changed["requests"][0]["requester_count"] == 1
+        assert "order" not in changed
+
+        new = request_db.create_request(user_id=2, title="Second", content_type="ebook")
+        added = sync(changed["snapshot"])
+        assert [r["id"] for r in added["requests"]] == [new["id"]]
+        assert added["order"] == [r["id"] for r in client.get("/api/requests").get_json()["requests"]]
+
+        request_db.delete_request(new["id"])
+        removed = sync(added["snapshot"])
+        assert removed["order"] == [canonical["id"]] and not removed["requests"]
+        assert "delta" not in sync("evicted-or-on-another-worker")
+
+        login(client, 1)
+        reader = sync(removed["snapshot"])
+        assert "delta" not in reader
+        assert reader["counts"] == client.get("/api/requests/counts").get_json()
+        login(client, 2)
+        other = sync(reader["snapshot"])
+        assert "delta" not in other and not other["requests"]
+
+
+def test_request_broadcast_is_only_an_invalidation():
+    from shelfmark.core.request_routes import _broadcast_request_update
+
+    with patch("shelfmark.api.websocket.ws_manager") as manager:
+        _broadcast_request_update({"id": 8, "title": "Private request"})
+        manager.socketio.emit.assert_called_once_with("request_update", {})
+
+
+def test_request_sync_reduces_repeated_list_payload(app, request_db):
+    # Synthetic history without long descriptions. Compare both supported HTTP
+    # contracts including counts, one cold read and ten same-second row changes.
+    with request_db._connect() as conn:
+        conn.executemany(
+            """INSERT INTO requests(id,user_id,title,author,status,content_type,provider,provider_id,cover_url)
+               VALUES (?,1,?,?,'fulfilled','audiobook','hardcover',?,?)""",
+            [(i, f"Book {i}", f"Author {i % 41}", str(i * 999853), f"https://example.org/covers/{i}.jpg")
+             for i in range(1, 501)],
+        )
+        legacy_bytes = sync_bytes = 0
+        token = "start"
+        with app.test_client() as client:
+            login(client, 1, is_admin=True)
+            for i in range(11):
+                status = "approved" if i % 2 else "fulfilled"
+                conn.execute("UPDATE requests SET status=? WHERE id=500", (status,))
+                conn.commit()
+                url = "/api/requests?limit=1000&offset=0"
+                legacy_bytes += len(client.get(url).data) + len(client.get("/api/requests/counts").data)
+                response = client.get(f"{url}&sync={token}")
+                sync_bytes += len(response.data)
+                page = response.get_json()
+                token = page["snapshot"]
+                assert len(page["requests"]) == (1 if i else 500)
+                if i:
+                    assert page["requests"][0]["id"] == 500
+                    assert page["requests"][0]["status"] == status
+    assert sync_bytes < legacy_bytes / 10

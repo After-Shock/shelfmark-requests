@@ -612,12 +612,14 @@ export const createBookRequest = async (
 export const getRequests = async (
   status?: string,
   limit: number = 100,
-  offset: number = 0
+  offset: number = 0,
+  sync?: string,
 ): Promise<RequestsListResponse> => {
   const params = new URLSearchParams();
   if (status) params.set('status', status);
   params.set('limit', String(limit));
   params.set('offset', String(offset));
+  if (sync) params.set('sync', sync);
   return fetchJSON<RequestsListResponse>(`${API_BASE}/requests?${params.toString()}`);
 };
 
