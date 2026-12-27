@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { BookRequest, CreateBookRequestResponse, RequestCounts } from '../types';
+import { BookRequest, CreateBookRequestResponse, RequestCounts, RequestsListResponse } from '../types';
 import {
   createBookRequest,
   getRequests,
@@ -49,6 +49,14 @@ const EMPTY_COUNTS: RequestCounts = {
   total: 0,
 };
 
+function mergePage(previous: BookRequest[], page: RequestsListResponse): BookRequest[] {
+  if (!page.delta) return page.requests;
+  if (!page.order && !page.requests.length) return previous;
+  const rows = new Map(previous.map(row => [row.id, row]));
+  for (const row of page.requests) rows.set(row.id, row);
+  return page.order ? page.order.map(id => rows.get(id)!) : Array.from(rows.values());
+}
+
 export const useRequests = ({
   enabled = true,
 }: UseRequestsOptions = {}): UseRequestsReturn => {
@@ -58,11 +66,19 @@ export const useRequests = ({
   const [isLoading, setIsLoading] = useState(false);
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Admin-only tracker offers must never survive logout or a late refresh.
+  // Keep the last server snapshot independent of optimistic UI changes.
+  const snapshot = useRef<{
+    token?: string;
+    rows: BookRequest[];
+    running?: Promise<void>;
+    pending?: boolean;
+  }>({ rows: [] });
+  // Request data must never survive logout or a late refresh.
   const session = useRef(0);
   useEffect(() => {
     if (!enabled) {
       session.current++;
+      snapshot.current = { rows: [] };
       setRequests([]);
       setCounts(EMPTY_COUNTS);
     }
@@ -70,18 +86,34 @@ export const useRequests = ({
 
   const fetchAll = useCallback(async () => {
     if (!enabled) return;
-    const started = session.current;
-    try {
-      const [reqsResult, countsResult] = await Promise.all([
-        getRequests(undefined, 1000),
-        getRequestCounts(),
-      ]);
-      if (started !== session.current) return;
-      setRequests(reqsResult.requests);
-      setCounts(countsResult);
-    } catch (err) {
-      console.error('Failed to fetch requests:', err);
+    const state = snapshot.current;
+    // Notifications and mutation responses can overlap. Recheck once after the
+    // current response so every delta is based on the last applied snapshot.
+    if (state.running) {
+      state.pending = true;
+      return state.running;
     }
+    const refresh = async () => {
+      do {
+        state.pending = false;
+        try {
+          const page = await getRequests(undefined, 1000, 0, state.token ?? 'start');
+          if (state !== snapshot.current) return;
+          // Older servers ignore the sync parameter and serve counts separately.
+          const nextCounts = page.counts ?? await getRequestCounts();
+          if (state !== snapshot.current) return;
+          state.rows = mergePage(state.rows, page);
+          state.token = page.snapshot;
+          setRequests(state.rows);
+          setCounts(nextCounts);
+        } catch (err) {
+          console.error('Failed to fetch requests:', err);
+        }
+      } while (state.pending && state === snapshot.current);
+      state.running = undefined;
+    };
+    state.running = refresh();
+    return state.running;
   }, [enabled]);
 
   // WebSocket: listen for request_update events

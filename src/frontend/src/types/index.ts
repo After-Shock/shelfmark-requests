@@ -380,6 +380,11 @@ export interface CreateBookRequestResponse extends BookRequest {
 }
 
 export interface RequestsListResponse {
+  /** Optional sidebar sync fields. A delta replaces whole rows, including cleared fields. */
+  snapshot?: string;
+  delta?: boolean;
+  order?: number[];
+  counts?: RequestCounts;
   requests: BookRequest[];
   total: number;
   limit: number;

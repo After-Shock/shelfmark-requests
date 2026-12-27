@@ -19,6 +19,7 @@ from shelfmark.core.logger import setup_logger
 from shelfmark.core import request_quota
 from shelfmark.core.request_db import _ACTIVE_GROUP_STATUSES, RequestDB, RequestLimitReached
 from shelfmark.core.request_notifications import send_request_notification
+from shelfmark.core.request_sync import RequestSnapshots
 from shelfmark.core.user_db import UserDB
 
 logger = setup_logger(__name__)
@@ -262,7 +263,9 @@ def _broadcast_request_update(request_data: dict | None = None) -> None:
     try:
         from shelfmark.api.websocket import ws_manager
         if ws_manager and ws_manager.is_enabled():
-            ws_manager.socketio.emit("request_update", request_data or {})
+            # Every connected user receives this invalidation. The authenticated
+            # list API returns the rows that each viewer is permitted to see.
+            ws_manager.socketio.emit("request_update", {})
     except Exception as e:
         logger.warning(f"Failed to broadcast request update: {e}")
 
@@ -480,6 +483,8 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
         logger.info("Request routes disabled (auth_mode=none)")
         return
 
+    snapshots = RequestSnapshots()
+
     @app.route("/api/requests", methods=["POST"])
     @_require_auth
     def create_request_route():
@@ -619,6 +624,14 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
             list_kwargs["include_shared_prereleases"] = True
 
         requests_list = request_db.list_requests(**list_kwargs)
+        sync = request.args.get("sync")
+        if sync and status_filter is None and limit >= 0:
+            counts = _request_counts()
+            page = snapshots.sync(requests_list, sync, (_get_db_user_id(), _is_admin()))
+            response = jsonify(**page, counts=counts, total=counts["total"], limit=limit, offset=offset)
+            response.cache_control.no_store = True
+            return response
+
         count_kwargs = {"user_id": user_id, "status": status_filter}
         if _is_admin():
             count_kwargs["include_hidden_active_for_admin"] = True
@@ -637,6 +650,9 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
     @_require_auth
     def request_counts_route():
         """Get request counts by status for badge display."""
+        return jsonify(_request_counts())
+
+    def _request_counts() -> dict:
         user_id = None if _is_admin() else _get_db_user_id()
         count_kwargs = {"user_id": user_id}
         if _is_admin():
@@ -656,7 +672,7 @@ def register_request_routes(app: Flask, request_db: RequestDB, user_db: UserDB) 
             counts["reports_needing_action"] = report_db.count_reports(
                 request_db, ["needs_action", "awaiting_approval"])
 
-        return jsonify(counts)
+        return counts
 
     @app.route("/api/requests/mark-viewed", methods=["POST"])
     @_require_auth
