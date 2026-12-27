@@ -7,11 +7,12 @@ import sqlite3
 import threading
 from typing import Any, Optional
 
-from shelfmark.core.text_matching import authors_match, titles_match
+from shelfmark.core.text_matching import TitleIndex, authors_match, titles_match
 
 _DEFAULT_DB_PATH = "/calibre-library/metadata.db"
 _cache_lock = threading.Lock()
-_rows_cache: tuple[str, float, list[tuple[Any, str, str]]] | None = None
+_Library = tuple[list[tuple[Any, str, str]], TitleIndex]
+_rows_cache: tuple[str, float, _Library] | None = None
 
 
 def _main_title(title: str) -> str:
@@ -19,8 +20,8 @@ def _main_title(title: str) -> str:
     return title.split(":", 1)[0]
 
 
-def _load_rows(path: str) -> list[tuple[Any, str, str]]:
-    """Return cached (id, title, authors) rows, refreshing whenever metadata.db mtime changes."""
+def _load_rows(path: str) -> _Library:
+    """Return cached (id, title, authors) rows and title index, refreshing whenever metadata.db mtime changes."""
     global _rows_cache
     mtime = os.path.getmtime(path)
     with _cache_lock:
@@ -37,9 +38,16 @@ def _load_rows(path: str) -> list[tuple[Any, str, str]]:
     finally:
         conn.close()
 
+    index = TitleIndex()
+    for position, (_, title, _) in enumerate(rows):
+        index.add(position, title or "")
+        if title and ":" in title:
+            index.add(position, _main_title(title))
+
+    library = (rows, index)
     with _cache_lock:
-        _rows_cache = (path, mtime, rows)
-    return rows
+        _rows_cache = (path, mtime, library)
+    return library
 
 
 def find_match(title: str, author: str) -> Optional[dict[str, Any]]:
@@ -55,10 +63,12 @@ def find_matches(title: str, author: str, limit: int = 5) -> list[dict[str, Any]
     path = os.getenv("CALIBRE_LIBRARY_DB_PATH", _DEFAULT_DB_PATH)
     if not os.path.isfile(path):
         return []
-    rows = _load_rows(path)
+    rows, index = _load_rows(path)
 
     found: list[dict[str, Any]] = []
-    for book_id, item_title, item_authors in rows:
+    variants = (title, _main_title(title)) if ":" in title else (title,)
+    for position in index.candidates(*variants):
+        book_id, item_title, item_authors = rows[position]
         if not (
             titles_match(title, item_title or "")
             or titles_match(_main_title(title), _main_title(item_title or ""))

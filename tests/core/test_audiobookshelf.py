@@ -127,6 +127,23 @@ class TestABSClientFindMatch:
 
 
 class TestABSClientRefresh:
+    def test_refresh_replaces_search_index_even_for_same_sized_library(self):
+        client = ABSClient()
+        client._cache = [{"id": "old", "title": "Dune", "author": "Frank Herbert"}]
+        assert client.find_match("Dune", "")["id"] == "old"
+        libraries = MagicMock()
+        libraries.json.return_value = {"libraries": [{"id": "books", "mediaType": "book"}]}
+        items = MagicMock()
+        items.json.return_value = {"results": [
+            {"id": "new", "media": {"metadata": {"title": "The Hobbit", "authorName": "Tolkien"}}},
+        ]}
+        with patch.object(client, "_get_credentials", return_value=("http://abs", "token")), patch(
+            "shelfmark.core.audiobookshelf.http_requests.get", side_effect=[libraries, items]
+        ):
+            assert client.refresh() == 1
+        assert client.find_match("Dune", "") is None
+        assert client.find_match("The Hobbit", "Tolkien")["id"] == "new"
+
     def test_refresh_populates_cache(self):
         client = ABSClient()
         mock_response_libraries = MagicMock()

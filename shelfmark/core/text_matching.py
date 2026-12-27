@@ -6,6 +6,7 @@ import difflib
 import re
 from typing import Any
 
+_TITLE_RATIO = 0.92
 _TITLE_STOP_WORDS = {"a", "an", "and", "of", "the"}
 _BENIGN_SUFFIX_TOKENS = {
     "adaptation",
@@ -67,9 +68,58 @@ def titles_match(query_title: str, item_title: str) -> bool:
 
     # Allow small typos only when the titles have the same token structure.
     if len(norm_query.split()) == len(norm_item.split()):
-        return difflib.SequenceMatcher(None, norm_query, norm_item).ratio() >= 0.92
+        return difflib.SequenceMatcher(None, norm_query, norm_item).ratio() >= _TITLE_RATIO
 
     return False
+
+
+class TitleIndex:
+    """Shortlist library positions for titles_match, preserving order and duplicates.
+
+    Index every searchable variant of a row at the same position. Callers still
+    validate candidates with the original matcher, including variant and author rules.
+    """
+
+    def __init__(self) -> None:
+        self._tokens: dict[frozenset[str], list[int]] = {}
+        self._lengths: dict[int, dict[int, list[tuple[int, str]]]] = {}
+
+    @staticmethod
+    def _key(words: list[str]) -> frozenset[str]:
+        # Both reordered tokens and benign suffixes preserve this key.
+        return frozenset(words).difference(_TITLE_STOP_WORDS, _BENIGN_SUFFIX_TOKENS)
+
+    def add(self, position: int, title: str) -> None:
+        normalized = normalize_text(title)
+        if not normalized:
+            return
+        words = normalized.split()
+        self._tokens.setdefault(self._key(words), []).append(position)
+        lengths = self._lengths.setdefault(len(words), {})
+        lengths.setdefault(len(normalized), []).append((position, normalized))
+
+    def candidates(self, *titles: str) -> list[int]:
+        positions: set[int] = set()
+        for title in titles:
+            normalized = normalize_text(title)
+            if not normalized:
+                continue
+            words = normalized.split()
+            positions.update(self._tokens.get(self._key(words), ()))
+
+            # Only titles with the same word count can pass the typo rule.
+            # quick_ratio bounds ratio from above using character counts. Put
+            # the query second to reuse those counts across the entire bucket.
+            matcher = difflib.SequenceMatcher(None, "", normalized)
+            n = len(normalized)
+            for length, entries in self._lengths.get(len(words), {}).items():
+                if 2 * min(n, length) / (n + length) < _TITLE_RATIO:
+                    continue
+                for position, item in entries:
+                    matcher.set_seq1(item)
+                    if matcher.quick_ratio() >= _TITLE_RATIO:
+                        positions.add(position)
+        return sorted(positions)
 
 
 def titles_without_series(item_title: str, series: str) -> list[str]:
