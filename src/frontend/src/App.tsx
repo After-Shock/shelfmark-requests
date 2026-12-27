@@ -7,7 +7,7 @@ import {
   AppConfig,
   ContentType,
 } from './types';
-import { getBookInfo, getMetadataBookInfo, cancelDownload, clearCompleted, getConfig } from './services/api';
+import { getBookInfo, getMetadataBookInfo, cancelDownload, clearCompleted, getConfig, markRequestsViewed } from './services/api';
 import { useToast } from './hooks/useToast';
 import { useRealtimeStatus } from './hooks/useRealtimeStatus';
 import { useAuth } from './hooks/useAuth';
@@ -15,28 +15,19 @@ import { useSearch } from './hooks/useSearch';
 import { useUrlSearch } from './hooks/useUrlSearch';
 import { useRequests } from './hooks/useRequests';
 import { useTheme } from './hooks/useTheme';
+import {
+  AccountModal, AdvancedFilters, CommandPalette, ConfigSetupBanner, DetailsModal,
+  DownloadsSidebar, LoginPage, ManualRequestModal, RegisterPage, ReportProblemModal,
+  RequestsSidebar, ResetPasswordPage, ResultsSection, SettingsModal, SetupPage,
+} from './components/DeferredFeatures';
+import type { ReportTarget } from './components/ReportProblemModal';
 import { Header } from './components/Header';
 import { SearchSection } from './components/SearchSection';
-import { AdvancedFilters } from './components/AdvancedFilters';
-import { ResultsSection } from './components/ResultsSection';
-import { DetailsModal } from './components/DetailsModal';
-import { DownloadsSidebar } from './components/DownloadsSidebar';
-import { RequestsSidebar } from './components/RequestsSidebar';
 import { UserDashboard } from './components/UserDashboard';
 import { Toaster } from 'sonner';
 import { Footer } from './components/Footer';
-import { LoginPage } from './pages/LoginPage';
-import { SetupPage } from './pages/SetupPage';
-import { RegisterPage } from './pages/RegisterPage';
-import { ResetPasswordPage } from './pages/ResetPasswordPage';
-import { SettingsModal } from './components/settings';
-import { AccountModal } from './components/AccountModal';
-import { ConfigSetupBanner } from './components/ConfigSetupBanner';
-import { ManualRequestModal } from './components/ManualRequestModal';
-import { ReportProblemModal, ReportTarget } from './components/ReportProblemModal';
 import { ReportContext } from './contexts/ReportContext';
 import { useReports } from './hooks/useReports';
-import { CommandPalette } from './components/CommandPalette';
 import { DEFAULT_LANGUAGES, DEFAULT_SUPPORTED_FORMATS } from './data/languages';
 import { buildSearchQuery } from './utils/buildSearchQuery';
 import { getRequestOutcomeMessage } from './utils/requestOutcome';
@@ -242,7 +233,6 @@ function App() {
     // Mark requests as viewed for non-admin users
     if (!isAdmin && requestsEnabled) {
       try {
-        const { markRequestsViewed } = await import('./services/api');
         await markRequestsViewed();
       } catch (error) {
         console.error('Failed to mark requests as viewed:', error);
@@ -712,28 +702,30 @@ function App() {
         requestBadgeCount={requestsEnabled ? requestBadgeCount : 0}
       />
 
-      <AdvancedFilters
-        visible={showAdvanced && !isInitialState}
-        bookLanguages={bookLanguages}
-        defaultLanguage={defaultLanguageCodes}
-        supportedFormats={supportedFormats}
-        filters={advancedFilters}
-        onFiltersChange={updateAdvancedFilters}
-        metadataSearchFields={config?.metadata_search_fields}
-        searchFieldValues={searchFieldValues}
-        onSearchFieldChange={updateSearchFieldValue}
-        onSubmit={() => {
-          const query = buildSearchQuery({
-            searchInput,
-            showAdvanced,
-            advancedFilters,
-            bookLanguages,
-            defaultLanguage: defaultLanguageCodes,
-            searchMode,
-          });
-          handleSearch(query, config, searchFieldValues);
-        }}
-      />
+      {showAdvanced && !isInitialState && (
+        <AdvancedFilters
+          visible={showAdvanced && !isInitialState}
+          bookLanguages={bookLanguages}
+          defaultLanguage={defaultLanguageCodes}
+          supportedFormats={supportedFormats}
+          filters={advancedFilters}
+          onFiltersChange={updateAdvancedFilters}
+          metadataSearchFields={config?.metadata_search_fields}
+          searchFieldValues={searchFieldValues}
+          onSearchFieldChange={updateSearchFieldValue}
+          onSubmit={() => {
+            const query = buildSearchQuery({
+              searchInput,
+              showAdvanced,
+              advancedFilters,
+              bookLanguages,
+              defaultLanguage: defaultLanguageCodes,
+              searchMode,
+            });
+            handleSearch(query, config, searchFieldValues);
+          }}
+        />
+      )}
 
       <main className="relative w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-6">
         {!isAdmin && requestsEnabled && isInitialState ? (
@@ -783,20 +775,22 @@ function App() {
           />
         )}
 
-        <ResultsSection
-          books={books}
-          visible={hasResults}
-          onDetails={handleShowDetails}
-          sortValue={advancedFilters.sort}
-          onSortChange={(value) => handleSortChange(value, config)}
-          metadataSortOptions={config?.metadata_sort_options}
-          hasMore={hasMore}
-          isLoadingMore={isLoadingMore}
-          onLoadMore={() => loadMore(config)}
-          totalFound={totalFound}
-          showRequestButton={requestsEnabled}
-          onRequest={handleRequest}
-        />
+        {hasResults && (
+          <ResultsSection
+            books={books}
+            visible={hasResults}
+            onDetails={handleShowDetails}
+            sortValue={advancedFilters.sort}
+            onSortChange={(value) => handleSortChange(value, config)}
+            metadataSortOptions={config?.metadata_sort_options}
+            hasMore={hasMore}
+            isLoadingMore={isLoadingMore}
+            onLoadMore={() => loadMore(config)}
+            totalFound={totalFound}
+            showRequestButton={requestsEnabled}
+            onRequest={handleRequest}
+          />
+        )}
 
         {selectedBook && (
           <DetailsModal
@@ -916,26 +910,30 @@ function App() {
         onSettingsSaved={handleSettingsSaved}
       />}
 
-      <AccountModal
-        isOpen={accountOpen}
-        onClose={() => setAccountOpen(false)}
-        onShowToast={showToast}
-      />
+      {accountOpen && (
+        <AccountModal
+          isOpen={accountOpen}
+          onClose={() => setAccountOpen(false)}
+          onShowToast={showToast}
+        />
+      )}
 
       {/* Auto-show banner on startup for users without config */}
-      {config && (
+      {config?.settings_enabled === false && (
         <ConfigSetupBanner settingsEnabled={config.settings_enabled} />
       )}
 
       {/* Controlled banner shown when clicking settings without config */}
-      <ConfigSetupBanner
-        isOpen={configBannerOpen}
-        onClose={() => setConfigBannerOpen(false)}
-        onContinue={() => {
-          setConfigBannerOpen(false);
-          setSettingsOpen(true);
-        }}
-      />
+      {configBannerOpen && (
+        <ConfigSetupBanner
+          isOpen={configBannerOpen}
+          onClose={() => setConfigBannerOpen(false)}
+          onContinue={() => {
+            setConfigBannerOpen(false);
+            setSettingsOpen(true);
+          }}
+        />
+      )}
 
     </ReportContext.Provider>
     </SearchModeProvider>

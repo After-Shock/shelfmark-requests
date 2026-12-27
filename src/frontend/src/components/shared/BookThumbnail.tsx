@@ -36,6 +36,7 @@ export const BookThumbnail = ({ src, title, requireHttp = false }: BookThumbnail
   return (
     <img
       src={src}
+      loading="lazy"
       alt={title || 'Book cover'}
       className="w-16 h-24 object-cover rounded-tl shadow-sm"
       style={{ aspectRatio: '2/3' }}

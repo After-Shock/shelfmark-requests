@@ -1,7 +1,7 @@
 import { AdvancedFilterState, Language, MetadataSearchField, ContentType } from '../types';
 import { buildSearchQuery } from '../utils/buildSearchQuery';
 import { useSearchMode } from '../contexts/SearchModeContext';
-import { AdvancedFilters } from './AdvancedFilters';
+import { AdvancedFilters } from './DeferredFeatures';
 import { SearchBar } from './SearchBar';
 
 interface SearchSectionProps {
@@ -89,20 +89,22 @@ export const SearchSection = ({
           contentType={contentType}
           onContentTypeChange={onContentTypeChange}
         />
-        <AdvancedFilters
-          visible={showAdvanced}
-          bookLanguages={bookLanguages}
-          defaultLanguage={defaultLanguage}
-          supportedFormats={supportedFormats}
-          filters={advancedFilters}
-          onFiltersChange={onAdvancedFiltersChange}
-          formClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 px-2"
-          renderWrapper={form => form}
-          metadataSearchFields={metadataSearchFields}
-          searchFieldValues={searchFieldValues}
-          onSearchFieldChange={onSearchFieldChange}
-          onSubmit={handleSearch}
-        />
+        {showAdvanced && isInitialState && (
+          <AdvancedFilters
+            visible={showAdvanced}
+            bookLanguages={bookLanguages}
+            defaultLanguage={defaultLanguage}
+            supportedFormats={supportedFormats}
+            filters={advancedFilters}
+            onFiltersChange={onAdvancedFiltersChange}
+            formClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 px-2"
+            renderWrapper={form => form}
+            metadataSearchFields={metadataSearchFields}
+            searchFieldValues={searchFieldValues}
+            onSearchFieldChange={onSearchFieldChange}
+            onSubmit={handleSearch}
+          />
+        )}
         {onManualRequest && (
           <div className="flex justify-center">
             <button
