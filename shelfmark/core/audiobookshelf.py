@@ -11,6 +11,7 @@ import requests as http_requests
 from shelfmark.core.config import config
 from shelfmark.core.logger import setup_logger
 from shelfmark.core.text_matching import (  # noqa: F401 (re-exported for callers/tests)
+    TitleIndex,
     _is_boundary_prefix_match,
     _normalize,
     _title_tokens,
@@ -29,6 +30,7 @@ class ABSClient:
 
     def __init__(self) -> None:
         self._cache: list[dict[str, Any]] = []
+        self._title_index: tuple[list[dict[str, Any]], TitleIndex] | None = None
         self._cache_lock = threading.Lock()
         self._refresh_lock = threading.Lock()
         self._origin: tuple[str, bytes] | None = None
@@ -144,17 +146,28 @@ class ABSClient:
         than to block all requests because credentials are temporarily missing.
         """
         with self._cache_lock:
-            cache = list(self._cache)
+            empty = not self._cache
 
-        if not cache:
+        if empty:
             if not self.is_configured():
                 return []
             self.refresh()
-            with self._cache_lock:
-                cache = list(self._cache)
+
+        # Refresh replaces the list wholesale. Keep the index and its snapshot
+        # together so matching can safely continue after releasing the lock.
+        with self._cache_lock:
+            cache = self._cache
+            if self._title_index is None or self._title_index[0] is not cache:
+                index = TitleIndex()
+                for position, item in enumerate(cache):
+                    for variant in _titles_without_series(item.get("title", ""), item.get("series", "")):
+                        index.add(position, variant)
+                self._title_index = (cache, index)
+            index = self._title_index[1]
 
         found: list[dict[str, Any]] = []
-        for item in cache:
+        for position in index.candidates(title):
+            item = cache[position]
             if item_matches(title, author, item):
                 found.append(item)
                 if len(found) >= limit:
