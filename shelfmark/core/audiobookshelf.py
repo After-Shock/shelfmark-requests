@@ -1,5 +1,6 @@
 """Audiobookshelf library client with in-memory cache for duplicate detection."""
 
+import hashlib
 import threading
 import time
 from pathlib import Path, PurePosixPath
@@ -29,6 +30,9 @@ class ABSClient:
     def __init__(self) -> None:
         self._cache: list[dict[str, Any]] = []
         self._cache_lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
+        self._origin: tuple[str, bytes] | None = None
+        self._libraries: dict[str, tuple[str | None, list[dict[str, Any]]]] = {}
         self._refresh_thread: Optional[threading.Thread] = None
 
     def is_configured(self) -> bool:
@@ -43,7 +47,12 @@ class ABSClient:
         return (url or None, token or None)
 
     def refresh(self) -> int:
-        """Fetch all audiobook items from ABS and update the cache. Returns item count."""
+        """Revalidate each library, publishing a complete snapshot only after all succeed."""
+        # Readers can keep using the last snapshot while a refresh is in flight.
+        with self._refresh_lock:
+            return self._refresh()
+
+    def _refresh(self) -> int:
         url, token = self._get_credentials()
         if not url or not token:
             return 0
@@ -54,19 +63,27 @@ class ABSClient:
             resp.raise_for_status()
             libraries = resp.json().get('libraries', [])
 
-            items: list[dict[str, Any]] = []
+            origin = (url, hashlib.sha256(token.encode()).digest())
+            previous = self._libraries if origin == self._origin else {}
+            current = {}
             for lib in libraries:
                 if lib.get('mediaType') != 'book':
                     continue
                 lib_id = lib['id']
+                tag = previous[lib_id][0] if lib_id in previous else None
+                item_headers = {**headers, 'If-None-Match': tag} if tag else headers
                 resp = http_requests.get(
                     f'{url}/api/libraries/{lib_id}/items',
-                    headers=headers,
+                    headers=item_headers,
                     params={'minified': 1, 'limit': 0},  # limit=0 disables pagination in the ABS API
                     timeout=30,
                 )
                 resp.raise_for_status()
-                for item in resp.json().get('results', []):
+                if resp.status_code == 304 and tag:
+                    current[lib_id] = previous[lib_id]
+                    continue
+                items: list[dict[str, Any]] = []
+                for item in resp.json()['results']:
                     meta = (item.get('media') or {}).get('metadata') or {}
                     title = meta.get('title') or ''
                     author = meta.get('authorName') or ''
@@ -80,10 +97,18 @@ class ABSClient:
                             'cover': f"{url}/api/items/{item.get('id', '')}/cover",  # no token
                         })
 
-            with self._cache_lock:
-                self._cache = items
-            logger.info("ABS cache refreshed: %d items", len(items))
-            return len(items)
+                current[lib_id] = (resp.headers.get('ETag'), items)
+
+            # Preserve order and the cache identity used by matching indexes on a 304.
+            if (origin != self._origin or list(current) != list(previous)
+                    or any(value is not previous[key] for key, value in current.items())):
+                snapshot = [item for _, group in current.values() for item in group]
+                with self._cache_lock:
+                    self._cache = snapshot
+                self._origin = origin
+                self._libraries = current
+            logger.info("ABS cache refreshed: %d items", len(self._cache))
+            return len(self._cache)
 
         except Exception as exc:
             logger.warning("Failed to refresh ABS library cache: %s", exc)
