@@ -171,3 +171,76 @@ class TestABSClientRefresh:
         client = ABSClient()
         with patch("shelfmark.core.audiobookshelf.config.get", return_value=""):
             assert client.is_configured() is False
+
+
+def _abs_response(data=None, tag=None, status=200):
+    import json
+    from requests import Response
+
+    response = Response()
+    response.status_code = status
+    response._content = json.dumps(data).encode() if data is not None else b""
+    if tag:
+        response.headers["ETag"] = tag
+    return response
+
+
+def _libraries(*ids):
+    return _abs_response({"libraries": [{"id": key, "mediaType": "book"} for key in ids]})
+
+
+def _books(title, tag=None):
+    return _abs_response({"results": [{"id": title, "media": {"metadata": {"title": title}}}]}, tag)
+
+
+def test_conditional_refresh_reuses_only_unchanged_libraries_and_drops_removed_ones():
+    client = ABSClient()
+    unchanged = _abs_response(status=304)
+    with patch.object(client, "_get_credentials", return_value=("http://abs", "token")), patch(
+        "shelfmark.core.audiobookshelf.http_requests.get", side_effect=[
+            _libraries("a", "b"), _books("First", 'W/"1"'), _books("Second", '"2"'),
+            _libraries("a", "b"), unchanged, unchanged,
+            _libraries("b", "a"), _books("Replacement"), unchanged,
+            _libraries("b"), _books("Only"),
+        ]
+    ) as get:
+        assert client.refresh() == 2
+        original = client._cache
+        assert client.refresh() == 2
+        assert client._cache is original
+        assert get.call_args_list[4].kwargs["headers"]["If-None-Match"] == 'W/"1"'
+        assert get.call_args_list[5].kwargs["headers"]["If-None-Match"] == '"2"'
+        assert client.refresh() == 2
+        assert [r["title"] for r in client._cache] == ["Replacement", "First"]
+        assert client.refresh() == 1
+        assert "If-None-Match" not in get.call_args.kwargs["headers"]
+        assert client._cache[0]["title"] == "Only"
+
+
+def test_failed_refresh_does_not_publish_partial_changes_or_validators():
+    client = ABSClient()
+    with patch.object(client, "_get_credentials", return_value=("http://abs", "token")), patch(
+        "shelfmark.core.audiobookshelf.http_requests.get", side_effect=[
+            _libraries("a"), _books("Original", '"old"'),
+            _libraries("a", "b"), _books("Partial", '"new"'), _abs_response(status=500),
+            _libraries("a"), _abs_response(status=304),
+        ]
+    ) as get:
+        assert client.refresh() == 1
+        assert client.refresh() == 0
+        assert client.refresh() == 1
+        assert get.call_args.kwargs["headers"]["If-None-Match"] == '"old"'
+        assert client._cache[0]["title"] == "Original"
+
+
+def test_refresh_scopes_validators_to_server_and_account():
+    client = ABSClient()
+    with patch.object(client, "_get_credentials", side_effect=[
+        ("http://a", "token"), ("http://a", "other"), ("http://b", "other")
+    ]), patch("shelfmark.core.audiobookshelf.http_requests.get", side_effect=[
+        _libraries("a"), _books("First", '"1"'), _libraries("a"), _books("Next", '"2"'),
+        _libraries("a"), _books("Last", '"3"'),
+    ]) as get:
+        for _ in range(3):
+            assert client.refresh() == 1
+        assert all("If-None-Match" not in call.kwargs["headers"] for call in get.call_args_list)
