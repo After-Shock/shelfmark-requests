@@ -44,8 +44,7 @@ HARDCOVER_PAGE_SIZE = 25  # Hardcover API returns max 25 results per page
 # --- Rate limiting (ported from upstream calibrain/shelfmark 4554868) ---------------------------
 # Hardcover's documented limits: a token bucket of 10 (Free) refilling at 60/min, 5,000/day, shared
 # by every app on the account (Calibre's Hardcover metadata plugin uses the same key here), so pace
-# below it. Series-ordered searches call get_book once per result and used to burst into 429s,
-# which came back as "no such book" and silently dropped books.
+# below it. Series searches also batch their lookups to stay within this budget.
 class HardcoverRateLimitError(RuntimeError):
     """Hardcover kept answering 429 after the retries, or asked for a wait too long to sit out."""
 
@@ -550,26 +549,51 @@ class HardcoverProvider(MetadataProvider):
 
     def _apply_series_ordering(self, books: List[BookMetadata], series_name: str) -> List[BookMetadata]:
         """Filter books to exact series match and sort by series position."""
-        series_name_lower = series_name.lower()
-        books_with_position = []
-
+        # Search hits lack the featured series. Fetch just the fields used here,
+        # leaving localized editions, contributors and tags for the detail view.
+        query = """
+        query Series($ids: [Int!]!, $details: Boolean!) {
+            books(where: {id: {_in: $ids}}, limit: 25) {
+                id
+                headline @include(if: $details)
+                description @include(if: $details)
+                featured_book_series {
+                    position
+                    series { name primary_books_count }
+                }
+            }
+        }
+        """
+        ids = {}
         for book in books:
-            # Fetch full book details to get series info
-            full_book = self.get_book(book.provider_id)
-            if not full_book or not full_book.series_name:
+            try:
+                key = int(book.provider_id)
+            except (TypeError, ValueError):
                 continue
+            if 0 < key <= 2**31 - 1:
+                ids[key] = ids.get(key, False) or not book.description
 
-            # Exact match on series name
-            if full_book.series_name.lower() != series_name_lower:
+        rows = {}
+        keys = list(ids)
+        for offset in range(0, len(keys), HARDCOVER_PAGE_SIZE):
+            batch = keys[offset:offset + HARDCOVER_PAGE_SIZE]
+            data = self._execute_query(query, {"ids": batch, "details": any(ids[k] for k in batch)})
+            if data:
+                rows.update((str(row["id"]), row) for row in data.get("books") or [] if row)
+
+        # GraphQL can return rows in any order. Preserve original rank for ties.
+        books_with_position = []
+        for book in books:
+            row = rows.get(book.provider_id, {})
+            featured = row.get("featured_book_series") or {}
+            series = featured.get("series") or {}
+            if not series.get("name") or series["name"].lower() != series_name.lower():
                 continue
-
-            # Merge series info into the search result book
-            book.series_name = full_book.series_name
-            book.series_position = full_book.series_position
-            book.series_count = full_book.series_count
-            # Also grab description if search didn't have it
-            if not book.description and full_book.description:
-                book.description = full_book.description
+            book.series_name = series["name"]
+            book.series_position = featured.get("position")
+            book.series_count = series.get("primary_books_count")
+            if not book.description:
+                book.description = _combine_headline_description(row.get("headline"), row.get("description"))
             books_with_position.append(book)
 
         # Sort by series position (books without position go last)
