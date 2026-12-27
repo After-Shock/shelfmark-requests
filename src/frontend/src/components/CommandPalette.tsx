@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Command, defaultFilter } from 'cmdk';
 import { BookRequest } from '../types';
-import { STATUS_STYLES } from './RequestsSidebar';
+import { STATUS_STYLES } from './requestStatusStyles';
 import { withBasePath } from '../utils/basePath';
 
 interface CommandPaletteProps {
@@ -50,21 +50,6 @@ export const CommandPalette = ({
   audiobookLibraryUrl,
 }: CommandPaletteProps) => {
   const [text, setText] = useState('');
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        setOpen(!open);
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open, setOpen]);
-
-  useEffect(() => {
-    if (!open) setText('');
-  }, [open]);
 
   // Close first, then act, so the action's own modal/sidebar isn't fighting the palette for focus
   const run = (fn: () => void) => () => {
